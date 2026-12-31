@@ -499,7 +499,7 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
     }
 
     private fun applyProjectToUiAndPlayer(seekMs: Long, keepSelection: Boolean = true) {
-        val wasPlaying = videoPlayer?.isPlaying == true
+        val wasPlaying = videoPlayer?.playWhenReady == true
         videoPlayer?.pause()
         audioPlayer?.pause()
 
@@ -1338,7 +1338,7 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
 
     override fun onScrubStart() {
         isScrubbing = true
-        resumeAfterScrub = videoPlayer?.isPlaying == true
+        resumeAfterScrub = videoPlayer?.playWhenReady == true
         videoPlayer?.pause()
         audioPlayer?.pause()
     }
