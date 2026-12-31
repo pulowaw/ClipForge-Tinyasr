@@ -23,7 +23,7 @@ import java.io.File
 import kotlin.coroutines.resume
 
 class MainActivity : ComponentActivity() {
-    private var selectedVideo: Uri? = null
+    private var selectedVideo: Uri? = null\n    private var pendingCutPoints: LongArray? = null
     private var subtitleStyle = SubtitleStyle()
     private var customFontPath: String? = null
     private lateinit var status: TextView
@@ -77,7 +77,7 @@ class MainActivity : ComponentActivity() {
         window.navigationBarColor = bg
         window.decorView.systemUiVisibility = 0
         setContentView(buildScreen())
-        intent.getStringExtra(EditorActivity.EXTRA_VIDEO_URI)?.let { incoming ->
+        pendingCutPoints = intent.getLongArrayExtra(EditorActivity.EXTRA_CUT_POINTS)\n        intent.getStringExtra(EditorActivity.EXTRA_VIDEO_URI)?.let { incoming ->
             selectedVideo = Uri.parse(incoming)
             status.text = "Видео выбрано — настрой нарезку и субтитры"
             status.setTextColor(Color.rgb(125, 220, 170))
