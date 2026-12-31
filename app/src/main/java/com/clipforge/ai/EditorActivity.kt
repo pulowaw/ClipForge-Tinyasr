@@ -14,6 +14,7 @@ import android.os.Looper
 import android.provider.OpenableColumns
 import android.text.InputType
 import android.view.Gravity
+import android.view.ScaleGestureDetector
 import android.view.View
 import android.view.ViewGroup
 import android.widget.*
@@ -131,7 +132,31 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
         setContentView(buildEditorUi())
         initPlayers()
         loadInitialVideo(Uri.parse(rawUri))
-        handler.post(playbackSync)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (::timelineView.isInitialized) {
+            handler.removeCallbacks(playbackSync)
+            handler.post(playbackSync)
+        }
+    }
+
+    override fun onStop() {
+        handler.removeCallbacks(playbackSync)
+        videoPlayer?.pause()
+        audioPlayer?.pause()
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacks(playbackSync)
+        if (::playerView.isInitialized) playerView.player = null
+        videoPlayer?.release()
+        audioPlayer?.release()
+        videoPlayer = null
+        audioPlayer = null
+        super.onDestroy()
     }
 
     private fun darkDialog() = AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
@@ -202,6 +227,7 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
         }
         playerView = PlayerView(this).apply {
             useController = false
+            setKeepContentOnPlayerReset(true)
             resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
             setBackgroundColor(Color.BLACK)
             setOnClickListener { togglePlayback() }
@@ -334,7 +360,7 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
         vp.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 playBtn.text = if (isPlaying) "Ⅱ" else "▶"
-                if (!isPlaying) audioPlayer?.pause()
+                syncAudioPlayback(playheadMs, shouldPlay = isPlaying)
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -370,7 +396,7 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
                 audioPlayer?.pause()
                 playBtn.text = "▶"
                 Toast.makeText(this@EditorActivity,
-                    "Ошибка воспроизведения: ${error.errorCodeName}", Toast.LENGTH_LONG).show()
+                    "Ошибка видео: ${error.errorCodeName}. ${error.message ?: "Попробуй открыть файл заново"}", Toast.LENGTH_LONG).show()
             }
         })
 
@@ -580,13 +606,12 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
 
     private fun togglePlayback() {
         val vp = videoPlayer ?: return
-        if (vp.isPlaying) {
+        if (vp.isPlaying || vp.playWhenReady) {
             vp.pause()
             audioPlayer?.pause()
         } else {
-            if (playheadMs >= project.totalDurationMs - 60L) {
-                seekGlobal(0L)
-            }
+            if (playheadMs >= project.totalDurationMs - 60L) seekGlobal(0L)
+            if (vp.playbackState == Player.STATE_IDLE) vp.prepare()
             applyActiveClipPlaybackParams()
             vp.play()
             syncAudioPlayback(playheadMs, shouldPlay = true)
@@ -870,62 +895,111 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
 
     private fun editSelectedSubtitleStyle() {
         val block = project.subtitleBlocks.firstOrNull { it.id == selection.id } ?: return
-        val colors = listOf(
-            Color.WHITE, Color.YELLOW, Color.CYAN, Color.GREEN, Color.MAGENTA,
-            Color.RED, Color.rgb(255, 165, 0), Color.rgb(180, 120, 255),
-            Color.rgb(20, 20, 24), Color.rgb(184, 255, 46)
-        )
-        val colorNames = listOf("Белый", "Жёлтый", "Голубой", "Зелёный", "Розовый",
-            "Красный", "Оранжевый", "Фиолетовый", "Чёрный", "Лайм")
+        val colors = listOf(Color.WHITE, Color.YELLOW, Color.CYAN, Color.GREEN, Color.MAGENTA,
+            Color.RED, Color.rgb(255, 165, 0), Color.rgb(180, 120, 255), Color.BLACK, colorLime)
         var chosenColor = block.style.textColor
         var chosenBackground = block.style.backgroundColor
+        var chosenStrokeColor = block.style.strokeColor
         var chosenFont = block.style.fontName
         var chosenAnimation = block.style.animation
         var chosenBackgroundEnabled = block.style.backgroundEnabled
         var chosenStrokeEnabled = block.style.strokeEnabled
-        var chosenBold = block.style.fontName.contains("black") || block.style.fontName.contains("bold")
         var chosenSize = block.style.textSize
 
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(12), dp(18), dp(12))
+            setPadding(dp(18), dp(12), dp(18), dp(16))
             setBackgroundColor(colorSurface)
         }
-        val preview = TextView(this).apply {
-            text = block.text.ifBlank { "Пример текста" }
+        val previewCard = LinearLayout(this).apply {
             gravity = Gravity.CENTER
-            textSize = 23f
-            setTextColor(chosenColor)
-            typeface = Typeface.create(chosenFont, Typeface.BOLD)
-            setPadding(dp(14), dp(18), dp(14), dp(18))
-            background = pillDrawable(chosenBackground, colorBorder, 12)
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            background = pillDrawable(Color.rgb(8, 10, 14), colorBorder, 14)
         }
-        panel.addView(preview, LinearLayout.LayoutParams(-1, dp(84)).apply { bottomMargin = dp(14) })
+        val preview = TextView(this).apply {
+            text = block.text.ifBlank { "Пример субтитров" }
+            gravity = Gravity.CENTER
+            textSize = (chosenSize * 520f).coerceIn(15f, 40f)
+            setTextColor(chosenColor)
+            typeface = Typeface.create(chosenFont, Typeface.NORMAL)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            maxLines = 3
+        }
+        previewCard.addView(preview, LinearLayout.LayoutParams(-1, -2))
+        panel.addView(previewCard, LinearLayout.LayoutParams(-1, dp(112)).apply { bottomMargin = dp(12) })
 
+        fun refreshPreview() {
+            preview.textSize = (chosenSize * 520f).coerceIn(15f, 40f)
+            preview.setTextColor(chosenColor)
+            preview.typeface = Typeface.create(chosenFont, Typeface.NORMAL)
+            preview.background = if (chosenBackgroundEnabled) pillDrawable(chosenBackground, colorBorder, 10) else null
+            if (chosenStrokeEnabled) preview.setShadowLayer(5f, 0f, 2f, chosenStrokeColor)
+            else preview.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
+        }
         fun section(name: String) {
             panel.addView(TextView(this).apply {
                 text = name.uppercase(Locale.getDefault())
                 textSize = 11f
-                letterSpacing = 0.08f
+                letterSpacing = 0.09f
                 typeface = Typeface.DEFAULT_BOLD
                 setTextColor(colorMuted)
-                setPadding(0, dp(10), 0, dp(7))
+                setPadding(dp(2), dp(12), 0, dp(7))
             })
         }
-        fun chipRow(labels: List<String>, selected: Int, onPick: (Int) -> Unit) {
+        fun chipRow(labels: List<String>, initial: Int, onPick: (Int) -> Unit) {
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val chips = mutableListOf<TextView>()
+            fun paintSelected(index: Int) {
+                chips.forEachIndexed { i, chip ->
+                    chip.setTextColor(if (i == index) Color.BLACK else colorWhite)
+                    chip.background = pillDrawable(if (i == index) colorLime else colorCard,
+                        if (i == index) colorLime else colorBorder, 9)
+                }
+            }
             labels.forEachIndexed { index, label ->
                 val chip = TextView(this).apply {
                     text = label
                     gravity = Gravity.CENTER
                     textSize = 12f
-                    setTextColor(if (index == selected) Color.BLACK else colorWhite)
-                    background = pillDrawable(if (index == selected) colorLime else colorCard,
-                        if (index == selected) colorLime else colorBorder, 9)
                     setPadding(dp(11), dp(9), dp(11), dp(9))
-                    setOnClickListener { onPick(index) }
+                    setOnClickListener {
+                        paintSelected(index)
+                        onPick(index)
+                    }
                 }
+                chips.add(chip)
                 row.addView(chip, LinearLayout.LayoutParams(-2, dp(38)).apply { marginEnd = dp(6) })
+            }
+            paintSelected(initial.coerceIn(labels.indices))
+            panel.addView(HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(row)
+            })
+        }
+        fun swatchRow(values: List<Int>, selected: Int, onPick: (Int) -> Unit) {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val swatches = mutableListOf<View>()
+            values.forEachIndexed { index, value ->
+                val swatch = View(this).apply {
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(value)
+                        setStroke(dp(2), if (value == selected) colorLime else colorBorder)
+                    }
+                    setOnClickListener {
+                        swatches.forEachIndexed { i, v ->
+                            v.background = GradientDrawable().apply {
+                                shape = GradientDrawable.OVAL
+                                setColor(values[i])
+                                setStroke(dp(2), if (i == index) colorLime else colorBorder)
+                            }
+                        }
+                        onPick(value)
+                        refreshPreview()
+                    }
+                }
+                swatches.add(swatch)
+                row.addView(swatch, LinearLayout.LayoutParams(dp(32), dp(32)).apply { marginEnd = dp(8) })
             }
             panel.addView(HorizontalScrollView(this).apply {
                 isHorizontalScrollBarEnabled = false
@@ -933,7 +1007,7 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
             })
         }
 
-        section("Шаблоны")
+        section("Готовые стили")
         val presets = listOf("Свои", "Классика", "Жирный", "Минимализм", "Кино", "Неон")
         chipRow(presets, 0) { index ->
             if (index > 0) {
@@ -942,65 +1016,43 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
                 chosenFont = preset.fontName
                 chosenSize = preset.textSize
                 chosenBackground = preset.backgroundColor
+                chosenStrokeColor = preset.strokeColor
                 chosenBackgroundEnabled = preset.backgroundEnabled
                 chosenStrokeEnabled = preset.strokeEnabled
-                chosenBold = preset.fontName.contains("black") || preset.fontName.contains("bold")
-                preview.setTextColor(chosenColor)
-                preview.textSize = (chosenSize * 520f).coerceIn(17f, 34f)
-                preview.typeface = Typeface.create(chosenFont, if (chosenBold) Typeface.BOLD else Typeface.NORMAL)
-                preview.background = pillDrawable(chosenBackground, colorBorder, 12)
+                sizeBar.progress = ((chosenSize - 0.02f) * 1000).toInt().coerceIn(0, 100)
+                sizeLabel.text = "Размер \${(chosenSize * 1000).toInt()}%"
+                refreshPreview()
             }
         }
 
         section("Цвет текста")
-        val swatches = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        colors.forEachIndexed { index, colorValue ->
-            val swatch = TextView(this).apply {
-                text = if (colorValue == chosenColor) "✓" else ""
-                gravity = Gravity.CENTER
-                setTextColor(if (colorValue == Color.WHITE || colorValue == Color.YELLOW) Color.BLACK else Color.WHITE)
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(colorValue)
-                    setStroke(dp(2), if (colorValue == chosenColor) colorLime else colorBorder)
-                }
-                setOnClickListener {
-                    chosenColor = colorValue
-                    for (i in 0 until swatches.childCount) (swatches.getChildAt(i) as TextView).text = if (i == index) "✓" else ""
-                    preview.setTextColor(chosenColor)
-                }
-            }
-            swatches.addView(swatch, LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginEnd = dp(7) })
-        }
-        panel.addView(HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            addView(swatches)
-        })
+        swatchRow(colors, chosenColor) { chosenColor = it }
 
         section("Шрифт")
         val fonts = listOf("sans-serif", "sans-serif-medium", "sans-serif-black", "serif", "casual", "monospace")
-        chipRow(listOf("Обычный", "Средний", "Жирный", "С засечками", "Рукописный", "Моно"), fonts.indexOf(chosenFont).coerceAtLeast(0)) { index ->
+        chipRow(listOf("Обычный", "Средний", "Жирный", "С засечками", "Рукописный", "Моно"),
+            fonts.indexOf(chosenFont).coerceAtLeast(0)) { index ->
             chosenFont = fonts[index]
-            chosenBold = index == 2 || index == 1
-            preview.typeface = Typeface.create(chosenFont, if (chosenBold) Typeface.BOLD else Typeface.NORMAL)
+            refreshPreview()
         }
 
-        section("Размер")
+        section("Размер текста")
         val sizeLabel = TextView(this).apply {
-            text = "Размер: ${(chosenSize * 1000).toInt()}"
+            text = "Размер \${(chosenSize * 1000).toInt()}%"
+            textSize = 12f
             setTextColor(colorWhite)
         }
         panel.addView(sizeLabel)
         val sizeBar = SeekBar(this).apply {
-            max = 45
-            progress = ((chosenSize - 0.025f) * 1000).toInt().coerceIn(0, 45)
+            max = 100
+            progress = ((chosenSize - 0.02f) * 1000).toInt().coerceIn(0, 100)
             progressTintList = ColorStateList.valueOf(colorLime)
             thumbTintList = ColorStateList.valueOf(Color.WHITE)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(seek: SeekBar?, progress: Int, fromUser: Boolean) {
-                    chosenSize = 0.025f + progress / 1000f
-                    sizeLabel.text = "Размер: ${(chosenSize * 1000).toInt()}"
-                    preview.textSize = (chosenSize * 520f).coerceIn(15f, 36f)
+                    chosenSize = 0.02f + progress / 1000f
+                    sizeLabel.text = "Размер \${(chosenSize * 1000).toInt()}%"
+                    refreshPreview()
                 }
                 override fun onStartTrackingTouch(seek: SeekBar?) = Unit
                 override fun onStopTrackingTouch(seek: SeekBar?) = Unit
@@ -1008,34 +1060,35 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
         }
         panel.addView(sizeBar)
 
-        section("Фон и контур")
+        section("Подложка")
         val backgroundToggle = CheckBox(this).apply {
-            text = "Подложка"; setTextColor(colorWhite); isChecked = chosenBackgroundEnabled
+            text = "Показывать фон"
+            setTextColor(colorWhite)
+            isChecked = chosenBackgroundEnabled
             buttonTintList = ColorStateList.valueOf(colorLime)
             setOnCheckedChangeListener { _, checked ->
                 chosenBackgroundEnabled = checked
-                preview.background = if (checked) pillDrawable(chosenBackground, colorBorder, 12) else null
+                refreshPreview()
             }
-        }
-        val strokeToggle = CheckBox(this).apply {
-            text = "Обводка / тень"; setTextColor(colorWhite); isChecked = chosenStrokeEnabled
-            buttonTintList = ColorStateList.valueOf(colorLime)
-            setOnCheckedChangeListener { _, checked -> chosenStrokeEnabled = checked }
         }
         panel.addView(backgroundToggle)
-        panel.addView(strokeToggle)
-        val bgRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        listOf(Color.BLACK, Color.rgb(30, 34, 48), Color.rgb(184, 255, 46), Color.rgb(20, 100, 160)).forEach { bgColor ->
-            val swatch = View(this).apply {
-                background = GradientDrawable().apply { setColor(bgColor); cornerRadius = dp(8).toFloat(); setStroke(dp(1), colorBorder) }
-                setOnClickListener {
-                    chosenBackground = bgColor
-                    preview.background = if (chosenBackgroundEnabled) pillDrawable(chosenBackground, colorBorder, 12) else null
-                }
+        swatchRow(listOf(Color.BLACK, Color.rgb(30, 34, 48), Color.rgb(20, 100, 160), colorLime),
+            chosenBackground) { chosenBackground = it }
+
+        section("Обводка и тень")
+        val strokeToggle = CheckBox(this).apply {
+            text = "Включить контур / тень"
+            setTextColor(colorWhite)
+            isChecked = chosenStrokeEnabled
+            buttonTintList = ColorStateList.valueOf(colorLime)
+            setOnCheckedChangeListener { _, checked ->
+                chosenStrokeEnabled = checked
+                refreshPreview()
             }
-            bgRow.addView(swatch, LinearLayout.LayoutParams(dp(42), dp(30)).apply { marginEnd = dp(8) })
         }
-        panel.addView(bgRow)
+        panel.addView(strokeToggle)
+        swatchRow(listOf(Color.BLACK, Color.WHITE, Color.rgb(35, 40, 100), colorLime),
+            chosenStrokeColor) { chosenStrokeColor = it }
 
         section("Анимация")
         val animations = listOf("Нет", "Появление", "Прыжок", "Плавно")
@@ -1047,11 +1100,12 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
             preview.scaleY = preview.scaleX
         }
 
+        refreshPreview()
         val scroll = ScrollView(this).apply {
             isFillViewport = true
             addView(panel)
         }
-        darkDialog().setTitle("Дизайн текста").setView(scroll)
+        darkDialog().setTitle("Стиль субтитров").setView(scroll)
             .setNegativeButton("Отмена", null)
             .setPositiveButton("Применить") { _, _ ->
                 updateSubtitleStyle(block, block.style.copy(
@@ -1061,6 +1115,7 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
                     backgroundColor = chosenBackground,
                     backgroundEnabled = chosenBackgroundEnabled,
                     strokeEnabled = chosenStrokeEnabled,
+                    strokeColor = chosenStrokeColor,
                     animation = chosenAnimation
                 ))
             }.show()
@@ -1069,6 +1124,9 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
     private fun updateSubtitleStyle(block: SubtitleBlock, style: SubtitleStyle) {
         val updated = project.subtitleBlocks.map { if (it.id == block.id) it.copy(style = style) else it }
         commitProjectChange(project.copy(subtitleBlocks = updated), seekMs = playheadMs)
+        selection = TimelineSelection(SelectionType.SUBTITLE, block.id)
+        timelineView.setSelection(selection)
+        rebuildBottomTools()
     }
 
     private fun editSelectedSubtitleAnimation() {
@@ -1428,13 +1486,11 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
             .filter { playheadMs >= it.startMs && playheadMs <= it.endMs && it.text.isNotBlank() }
             .sortedBy { it.id }
         val signature = active.joinToString("|") { block ->
-            val s = block.style
-            listOf(block.id, block.text, s.fontName, s.textSize, s.textColor, s.backgroundColor,
-                s.backgroundEnabled, s.strokeEnabled, s.strokeColor, s.strokeWidth,
-                s.horizontalPosition, s.verticalPosition, s.animation).joinToString(":")
+            val st = block.style
+            listOf(block.id, block.text, st.fontName, st.textSize, st.textColor, st.backgroundColor,
+                st.backgroundEnabled, st.strokeEnabled, st.strokeColor, st.strokeWidth,
+                st.horizontalPosition, st.verticalPosition, st.animation).joinToString(":")
         }
-        // Playback ticks every 32 ms. Rebuilding the overlay on every tick made labels
-        // flash and restart their layout/animation, which looked like sideways movement.
         if (signature == lastOverlaySignature) return
         lastOverlaySignature = signature
         subtitleLayer.removeAllViews()
@@ -1444,9 +1500,9 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
                 text = block.text
                 gravity = Gravity.CENTER
                 setTextColor(style.textColor)
-                textSize = (previewFrame.width * style.textSize).coerceIn(12f, 42f) /
+                textSize = (previewFrame.width * style.textSize).coerceIn(12f, 64f) /
                     resources.displayMetrics.scaledDensity
-                typeface = Typeface.create(style.fontName, Typeface.BOLD)
+                typeface = Typeface.create(style.fontName, Typeface.NORMAL)
                 setPadding(dp(10), dp(5), dp(10), dp(5))
                 background = if (style.backgroundEnabled) pillDrawable(style.backgroundColor, Color.TRANSPARENT, 8) else null
                 if (style.strokeEnabled) setShadowLayer(style.strokeWidth, 0f, 1f, style.strokeColor)
@@ -1463,8 +1519,31 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
                     "Плавно" -> { label.alpha = 0.35f; label.animate().alpha(1f).setDuration(450).start() }
                 }
             }
+
+            val pinch = ScaleGestureDetector(this, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                override fun onScale(detector: ScaleGestureDetector): Boolean {
+                    val current = project.subtitleBlocks.firstOrNull { it.id == block.id } ?: return false
+                    val nextSize = (current.style.textSize * detector.scaleFactor).coerceIn(0.02f, 0.12f)
+                    if (abs(nextSize - current.style.textSize) < 0.0001f) return true
+                    val nextStyle = current.style.copy(textSize = nextSize)
+                    project = project.copy(subtitleBlocks = project.subtitleBlocks.map {
+                        if (it.id == block.id) it.copy(style = nextStyle) else it
+                    })
+                    dragChanged = true
+                    label.textSize = (previewFrame.width * nextSize).coerceIn(12f, 64f) /
+                        resources.displayMetrics.scaledDensity
+                    label.post {
+                        if (label.parent === subtitleLayer) {
+                            positionOverlayLabel(label, nextStyle.horizontalPosition, nextStyle.verticalPosition)
+                        }
+                    }
+                    return true
+                }
+            })
+
             label.setOnTouchListener { view, event ->
                 val v = view as TextView
+                pinch.onTouchEvent(event)
                 when (event.actionMasked) {
                     android.view.MotionEvent.ACTION_DOWN -> {
                         draggingTextId = block.id
@@ -1479,8 +1558,17 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
                         rebuildBottomTools()
                         true
                     }
+                    android.view.MotionEvent.ACTION_POINTER_DOWN -> {
+                        dragChanged = true
+                        true
+                    }
                     android.view.MotionEvent.ACTION_MOVE -> {
                         if (draggingTextId != block.id) return@setOnTouchListener true
+                        if (pinch.isInProgress || event.pointerCount > 1) {
+                            dragTouchX = event.rawX
+                            dragTouchY = event.rawY
+                            return@setOnTouchListener true
+                        }
                         val dx = event.rawX - dragTouchX
                         val dy = event.rawY - dragTouchY
                         if (abs(dx) + abs(dy) > dp(1)) dragChanged = true
@@ -1498,6 +1586,11 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
                                 verticalPosition = centerY.coerceIn(0.02f, 0.98f)
                             )) else item
                         })
+                        true
+                    }
+                    android.view.MotionEvent.ACTION_POINTER_UP -> {
+                        dragTouchX = event.rawX
+                        dragTouchY = event.rawY
                         true
                     }
                     android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
@@ -1527,10 +1620,10 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
         .filter { playheadMs >= it.startMs && playheadMs <= it.endMs && it.text.isNotBlank() }
         .sortedBy { it.id }
         .joinToString("|") { block ->
-            val s = block.style
-            listOf(block.id, block.text, s.fontName, s.textSize, s.textColor, s.backgroundColor,
-                s.backgroundEnabled, s.strokeEnabled, s.strokeColor, s.strokeWidth,
-                s.horizontalPosition, s.verticalPosition, s.animation).joinToString(":")
+            val st = block.style
+            listOf(block.id, block.text, st.fontName, st.textSize, st.textColor, st.backgroundColor,
+                st.backgroundEnabled, st.strokeEnabled, st.strokeColor, st.strokeWidth,
+                st.horizontalPosition, st.verticalPosition, st.animation).joinToString(":")
         }
 
     private fun positionOverlayLabel(label: TextView, horizontal: Float, vertical: Float) {
