@@ -77,6 +77,11 @@ class MainActivity : ComponentActivity() {
         window.navigationBarColor = bg
         window.decorView.systemUiVisibility = 0
         setContentView(buildScreen())
+        intent.getStringExtra(EditorActivity.EXTRA_VIDEO_URI)?.let { incoming ->
+            selectedVideo = Uri.parse(incoming)
+            status.text = "Видео выбрано — настрой нарезку и субтитры"
+            status.setTextColor(Color.rgb(125, 220, 170))
+        }
     }
 
     private fun buildScreen(): View {
