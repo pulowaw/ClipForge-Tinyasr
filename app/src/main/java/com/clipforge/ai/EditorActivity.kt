@@ -1095,13 +1095,8 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
     }
 
     private fun openExportFlow() {
-        val primaryUri = project.videoClips.firstOrNull()?.uriString ?: return
-        val cutPoints = project.legacyCutPointsIfSingleSource()
-        startActivity(
-            Intent(this, MainActivity::class.java)
-                .putExtra(EXTRA_VIDEO_URI, primaryUri)
-                .putExtra(EXTRA_CUT_POINTS, cutPoints)
-        )
+        if (project.videoClips.isEmpty()) return
+        openEditorSplitDialog()
     }
 
     // ---- TimelineView.Listener ----
