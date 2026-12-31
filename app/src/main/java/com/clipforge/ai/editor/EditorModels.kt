@@ -58,7 +58,8 @@ data class SubtitleBlock(
     val text: String,
     val startMs: Long,
     val endMs: Long,
-    val style: SubtitleStyle = SubtitleStyle()
+    val style: SubtitleStyle = SubtitleStyle(),
+    val kind: String = "subtitle"
 ) {
     val durationMs: Long
         get() = (endMs - startMs).coerceAtLeast(200L)
