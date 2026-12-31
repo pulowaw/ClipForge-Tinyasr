@@ -998,3 +998,163 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
     // ---- UI Updates ----
 
     private fun updatePreviewAspectRatio() {
+        if (!::previewFrame.isInitialized || !::previewStage.isInitialized) return
+        val availableW = (previewStage.width - previewStage.paddingLeft - previewStage.paddingRight).coerceAtLeast(1)
+        val availableH = (previewStage.height - previewStage.paddingTop - previewStage.paddingBottom).coerceAtLeast(1)
+        val ratio = project.aspectRatio.ratio
+        val lp = previewFrame.layoutParams as FrameLayout.LayoutParams
+        if (ratio == null) {
+            lp.width = -1
+            lp.height = -1
+        } else {
+            val targetW = min(availableW.toFloat(), availableH * ratio).roundToInt().coerceAtLeast(1)
+            val targetH = min(availableH.toFloat(), availableW / ratio).roundToInt().coerceAtLeast(1)
+            lp.width = targetW
+            lp.height = targetH
+        }
+        previewFrame.layoutParams = lp
+    }
+
+    private fun updateTimeUi() {
+        if (!::timeLabel.isInitialized) return
+        fun format(ms: Long): String {
+            val safe = ms.coerceAtLeast(0L)
+            val totalSec = safe / 1000L
+            val tenth = (safe % 1000L) / 100L
+            return String.format(Locale.US, "%02d:%02d.%d", totalSec / 60L, totalSec % 60L, tenth)
+        }
+        timeLabel.text = "${format(playheadMs)} / ${format(project.totalDurationMs)}"
+    }
+
+    private fun updateSubtitlePreview() {
+        if (!::subtitlePreview.isInitialized) return
+        val block = project.subtitleBlocks.firstOrNull { playheadMs >= it.startMs && playheadMs <= it.endMs }
+        subtitlePreview.text = block?.text.orEmpty()
+        subtitlePreview.visibility = if (block == null || block.text.isBlank()) View.GONE else View.VISIBLE
+    }
+
+    private fun updateUndoRedoUi() {
+        if (!::undoBtn.isInitialized || !::redoBtn.isInitialized) return
+        undoBtn.isEnabled = history.canUndo
+        redoBtn.isEnabled = history.canRedo
+        undoBtn.alpha = if (history.canUndo) 1f else 0.35f
+        redoBtn.alpha = if (history.canRedo) 1f else 0.35f
+    }
+
+    private fun rebuildBottomTools() {
+        if (!::bottomToolsContainer.isInitialized) return
+        bottomToolsContainer.removeAllViews()
+        fun addTool(label: String, action: () -> Unit) {
+            val button = TextView(this).apply {
+                text = label
+                gravity = Gravity.CENTER
+                textSize = 12f
+                setTextColor(colorWhite)
+                background = pillDrawable(colorCard, colorBorder, 9)
+                setPadding(dp(13), dp(10), dp(13), dp(10))
+                setOnClickListener { action() }
+            }
+            bottomToolsContainer.addView(button, LinearLayout.LayoutParams(-2, dp(46)).apply {
+                marginStart = dp(4)
+                marginEnd = dp(4)
+            })
+        }
+        when (selection.type) {
+            SelectionType.VIDEO -> {
+                addTool("Обрезать") { showTrimDialog() }
+                addTool("Скорость") { showSpeedDialog() }
+                addTool("Громкость") { showVolumeDialog(false) }
+                addTool("Повернуть") { rotateSelectedVideo() }
+                addTool("Дублировать") { duplicateSelectedVideo() }
+                addTool("Удалить") { deleteSelectedVideo() }
+            }
+            SelectionType.AUDIO -> {
+                addTool("Громкость") { showVolumeDialog(true) }
+                addTool("Удалить") { deleteSelectedAudio() }
+            }
+            SelectionType.SUBTITLE -> {
+                val block = project.subtitleBlocks.firstOrNull { it.id == selection.id }
+                addTool("Изменить текст") { if (block != null) showSubtitleEditDialog(block) }
+                addTool("Дублировать") { duplicateSelectedSubtitle() }
+                addTool("Удалить") { deleteSelectedSubtitle() }
+            }
+            SelectionType.NONE -> {
+                addTool("＋ Видео") { addVideosPicker.launch("video/*") }
+                addTool("＋ Аудио") { addAudioPicker.launch("audio/*") }
+                addTool("＋ Субтитр") { addSubtitleAtPlayhead() }
+                addTool("Формат") { showAspectRatioDialog() }
+            }
+        }
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).roundToInt()
+
+    private fun pillDrawable(fill: Int, stroke: Int, radiusDp: Int): GradientDrawable =
+        GradientDrawable().apply {
+            setColor(fill)
+            cornerRadius = dp(radiusDp).toFloat()
+            setStroke(dp(1), stroke)
+        }
+
+    private fun iconTextButton(label: String, sizeSp: Float, action: () -> Unit): TextView =
+        TextView(this).apply {
+            text = label
+            textSize = sizeSp
+            gravity = Gravity.CENTER
+            setTextColor(colorWhite)
+            background = pillDrawable(colorCard, colorBorder, 8)
+            setOnClickListener { action() }
+        }
+
+    private fun showTrimDialog() {
+        val clip = project.videoClips.firstOrNull { it.id == selection.id } ?: return
+        val input = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER
+            setText((clip.trimmedSourceDurationMs / 1000L).toString())
+            setTextColor(colorWhite)
+            hint = "Длительность в секундах"
+        }
+        darkDialog().setTitle("Длительность клипа (сек.)").setView(input)
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Применить") { _, _ ->
+                val seconds = input.text.toString().toLongOrNull() ?: return@setPositiveButton
+                val end = (clip.trimStartMs + seconds.coerceAtLeast(1L) * 1000L).coerceAtMost(clip.sourceDurationMs)
+                if (end > clip.trimStartMs) {
+                    val updated = project.videoClips.map { if (it.id == clip.id) it.copy(trimEndMs = end) else it }
+                    commitProjectChange(project.copy(videoClips = updated), seekMs = playheadMs)
+                }
+            }.show()
+    }
+
+    private fun showSpeedDialog() {
+        val clip = project.videoClips.firstOrNull { it.id == selection.id } ?: return
+        val values = floatArrayOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
+        darkDialog().setTitle("Скорость").setItems(values.map { "${it}x" }.toTypedArray()) { _, which ->
+            val updated = project.videoClips.map { if (it.id == clip.id) it.copy(speed = values[which]) else it }
+            commitProjectChange(project.copy(videoClips = updated), seekMs = playheadMs)
+        }.show()
+    }
+
+    private fun rotateSelectedVideo() {
+        val updated = project.videoClips.map {
+            if (it.id == selection.id) it.copy(rotationDegrees = (it.rotationDegrees + 90) % 360) else it
+        }
+        commitProjectChange(project.copy(videoClips = updated), seekMs = playheadMs)
+    }
+
+    private fun duplicateSelectedVideo() {
+        val index = project.videoClips.indexOfFirst { it.id == selection.id }
+        if (index < 0) return
+        val original = project.videoClips[index]
+        val copy = original.copy(id = UUID.randomUUID().toString(), displayName = original.displayName + " (копия)")
+        val updated = project.videoClips.toMutableList().apply { add(index + 1, copy) }
+        selection = TimelineSelection(SelectionType.VIDEO, copy.id)
+        commitProjectChange(project.copy(videoClips = updated), seekMs = playheadMs, keepSelection = true)
+        timelineView.setSelection(selection)
+    }
+
+    private fun deleteSelectedVideo() {
+        val updated = project.videoClips.filterNot { it.id == selection.id }
+        commitProjectChange(project.copy(videoClips = updated), seekMs = playheadMs, keepSelection = false)
+    }
+}
