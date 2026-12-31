@@ -1007,6 +1007,8 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
             })
         }
 
+        lateinit var sizeLabel: TextView
+        lateinit var sizeBar: SeekBar
         section("Готовые стили")
         val presets = listOf("Свои", "Классика", "Жирный", "Минимализм", "Кино", "Неон")
         chipRow(presets, 0) { index ->
@@ -1037,13 +1039,13 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
         }
 
         section("Размер текста")
-        val sizeLabel = TextView(this).apply {
+        sizeLabel = TextView(this).apply {
             text = "Размер \${(chosenSize * 1000).toInt()}%"
             textSize = 12f
             setTextColor(colorWhite)
         }
         panel.addView(sizeLabel)
-        val sizeBar = SeekBar(this).apply {
+        sizeBar = SeekBar(this).apply {
             max = 100
             progress = ((chosenSize - 0.02f) * 1000).toInt().coerceIn(0, 100)
             progressTintList = ColorStateList.valueOf(colorLime)
