@@ -87,94 +87,45 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun buildScreen(): View {
-        val scroll = ScrollView(this).apply { setBackgroundColor(bg); isFillViewport = true }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(22), dp(28), dp(22), dp(28))
+            gravity = Gravity.CENTER
+            setPadding(dp(24), dp(28), dp(24), dp(28))
+            setBackgroundColor(bg)
         }
-        scroll.addView(root)
         root.addView(TextView(this).apply {
-            text = "CLIPFORGE  /  AI"; textSize = 12f; letterSpacing = 0.16f
-            setTextColor(Color.rgb(164, 145, 255))
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            text = "CLIPFORGE"
+            textSize = 13f
+            letterSpacing = 0.22f
+            setTextColor(Color.rgb(184, 255, 46))
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
         })
         root.addView(TextView(this).apply {
-            text = "Твой контент.\nТвоя нарезка."; textSize = 31f; setTextColor(white)
-            typeface = Typeface.create("sans-serif", Typeface.BOLD)
-            setPadding(0, dp(12), 0, dp(7))
+            text = "Твоя монтажная"
+            textSize = 30f
+            setTextColor(white)
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setPadding(0, dp(12), 0, dp(8))
         })
-        root.addView(label("Офлайн-нарезка и настраиваемые субтитры."))
-
-        val videoCard = card().apply { setPadding(dp(18), dp(18), dp(18), dp(18)) }
-        videoCard.addView(TextView(this).apply {
-            text = "＋   Выбрать исходное видео"; textSize = 17f; setTextColor(white)
-            typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(5), 0, dp(14)); setOnClickListener { picker.launch("video/*") }
+        root.addView(TextView(this).apply {
+            text = "Выбери видео или фото — все инструменты, субтитры и нарезка находятся внутри редактора."
+            textSize = 14f
+            setTextColor(muted)
+            gravity = Gravity.CENTER
         })
-        status = label("MP4, MOV и другие поддерживаемые форматы").apply { textSize = 13f }
-        videoCard.addView(status)
-        videoCard.setOnClickListener { picker.launch("video/*") }
-        root.addView(videoCard, marginTop(24))
-
-        root.addView(sectionTitle("НАРЕЗКА"), marginTop(24))
-        val settings = card().apply { setPadding(dp(18), dp(16), dp(18), dp(16)) }
-        settings.addView(label("Способ разделения").apply { setTextColor(white); textSize = 15f })
-        splitMode = Spinner(this).apply {
-            adapter = spinnerAdapter(listOf("По длительности фрагмента", "На точное количество частей"))
+        val choose = actionButton("＋  Выбрать видео") { picker.launch("video/*") }
+        root.addView(choose, LinearLayout.LayoutParams(-1, dp(58)).apply { topMargin = dp(28) })
+        val photo = actionButton("＋  Выбрать фото") { picker.launch("image/*") }
+        root.addView(photo, LinearLayout.LayoutParams(-1, dp(54)).apply { topMargin = dp(12) })
+        status = label("ClipForge AI • офлайн-редактор").apply {
+            gravity = Gravity.CENTER
+            textSize = 12f
+            setPadding(0, dp(22), 0, 0)
         }
-        settings.addView(splitMode, marginTop(6))
-        settings.addView(label("Значение (секунды или количество частей)").apply {
-            setTextColor(white); textSize = 14f
-        }, marginTop(14))
-        duration = EditText(this).apply {
-            setText("60"); hint = "Например, 45 или 8"; inputType = InputType.TYPE_CLASS_NUMBER
-            setSingleLine(true); textSize = 17f; setTextColor(white); setHintTextColor(muted)
-            background = rounded(Color.rgb(34, 40, 55), 12)
-            setPadding(dp(14), dp(11), dp(14), dp(11))
-        }
-        settings.addView(duration, LinearLayout.LayoutParams(-1, dp(50)).apply { topMargin = dp(8) })
-        settings.addView(label("Язык распознавания").apply { setTextColor(white); textSize = 15f }, marginTop(18))
-        language = Spinner(this).apply {
-            adapter = spinnerAdapter(listOf("Русский", "English", "Українська"))
-        }
-        settings.addView(language, marginTop(6))
-        subtitles = CheckBox(this).apply {
-            text = "Автоматические субтитры"; textSize = 15f; setTextColor(white)
-            isChecked = true
-            buttonTintList = android.content.res.ColorStateList.valueOf(accent)
-        }
-        settings.addView(subtitles, marginTop(12))
-        root.addView(settings, marginTop(10))
-
-        root.addView(sectionTitle("РЕДАКТОР СУБТИТРОВ"), marginTop(24))
-        val subtitleCard = card().apply { setPadding(dp(18), dp(16), dp(18), dp(16)) }
-        subtitleCard.addView(label("Настрой внешний вид до экспорта: шаблоны, шрифт, размер, цвет, обводка и положение.").apply {
-            setTextColor(white); textSize = 14f
-        })
-        subtitleCard.addView(actionButton("Настроить субтитры  →") { showSubtitleStyleEditor() }, marginTop(14))
-        subtitleCard.addView(label("Можно загрузить собственный TTF/OTF. Текст реплик откроется на редактирование после распознавания.").apply {
-            textSize = 12f; setPadding(0, dp(10), 0, 0)
-        })
-        root.addView(subtitleCard, marginTop(10))
-
-        root.addView(sectionTitle("ЭКСПОРТ"), marginTop(24))
-        val format = card().apply { setPadding(dp(18), dp(16), dp(18), dp(16)) }
-        format.addView(label("9:16  ·  MP4 (H.264 + AAC)").apply { setTextColor(white); textSize = 15f })
-        format.addView(label("Готовые файлы: Movies/ClipForge").apply { textSize = 13f; setPadding(0, dp(7), 0, 0) })
-        root.addView(format, marginTop(10))
-
-        processButton = actionButton("  Нарезать видео  →  ") { startProcessing() }
-        root.addView(processButton, marginTop(24))
-        progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-            max = 100; visibility = View.GONE
-            progressTintList = android.content.res.ColorStateList.valueOf(accent)
-        }
-        root.addView(progress, marginTop(14))
-        root.addView(label("CLIPFORGE AI  •  ЛОКАЛЬНАЯ ОБРАБОТКА").apply {
-            textSize = 10f; gravity = Gravity.CENTER; letterSpacing = 0.12f
-            setPadding(0, dp(25), 0, 0)
-        })
-        return scroll
+        root.addView(status)
+        return root
     }
 
     private fun showSubtitleStyleEditor() {
