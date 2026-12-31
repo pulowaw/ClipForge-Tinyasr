@@ -79,6 +79,9 @@ class VideoSplitter(private val context: Context) {
                 output,
                 subtitlesJson
             )
+            check(output.isFile && output.length() > 0L) {
+                "Экспорт фрагмента ${index + 1} завершился без корректного файла"
+            }
 
             files.add(output)
             onProgress(index + 1, count)
