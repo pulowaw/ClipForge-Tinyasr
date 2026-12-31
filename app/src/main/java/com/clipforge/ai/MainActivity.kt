@@ -117,8 +117,6 @@ class MainActivity : ComponentActivity() {
         })
         val choose = actionButton("＋  Выбрать видео") { picker.launch("video/*") }
         root.addView(choose, LinearLayout.LayoutParams(-1, dp(58)).apply { topMargin = dp(28) })
-        val photo = actionButton("＋  Выбрать фото") { picker.launch("image/*") }
-        root.addView(photo, LinearLayout.LayoutParams(-1, dp(54)).apply { topMargin = dp(12) })
         status = label("ClipForge AI • офлайн-редактор").apply {
             gravity = Gravity.CENTER
             textSize = 12f
