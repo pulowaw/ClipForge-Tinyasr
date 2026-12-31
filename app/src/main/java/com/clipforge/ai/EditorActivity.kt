@@ -33,6 +33,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
 import java.util.UUID
+import org.json.JSONArray
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -773,6 +774,175 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
 
     private fun addSubtitleAtPlayhead() {
         showSubtitleEditDialog(existing = null)
+    }
+
+    private fun addTextLayer() {
+        val start = playheadMs
+        val block = SubtitleBlock(
+            text = "Новый текст",
+            startMs = start,
+            endMs = start + 3000L,
+            kind = "text"
+        )
+        selection = TimelineSelection(SelectionType.SUBTITLE, block.id)
+        commitProjectChange(project.copy(subtitleBlocks = project.subtitleBlocks + block), seekMs = start)
+        timelineView.setSelection(selection)
+        showSubtitleEditDialog(block)
+    }
+
+    private fun generateAiSubtitles() {
+        val clip = project.videoClips.firstOrNull() ?: return
+        val languages = arrayOf("Русский", "English", "Українська")
+        darkDialog().setTitle("Язык распознавания")
+            .setItems(languages) { _, which ->
+                val code = arrayOf("ru", "en", "uk")[which]
+                val progressDialog = AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                    .setTitle("Создаю субтитры")
+                    .setMessage("Распознавание выполняется на устройстве. Это может занять время.")
+                    .setCancelable(false).create()
+                progressDialog.show()
+                lifecycleScope.launch {
+                    try {
+                        val json = withContext(Dispatchers.IO) {
+                            val asr = NativeAsr(this@EditorActivity)
+                            try {
+                                asr.load()
+                                VideoTranscriber(this@EditorActivity, asr)
+                                    .transcribe(Uri.parse(clip.uriString), code)
+                            } finally { asr.close() }
+                        }
+                        val array = JSONArray(json)
+                        val generated = mutableListOf<SubtitleBlock>()
+                        for (i in 0 until array.length()) {
+                            val item = array.optJSONObject(i) ?: continue
+                            val text = item.optString("text").trim()
+                            val start = (item.optDouble("start") * 1000).toLong().coerceAtLeast(0L)
+                            val end = (item.optDouble("end") * 1000).toLong()
+                            if (text.isNotEmpty() && end > start) {
+                                generated.add(SubtitleBlock(text = text, startMs = start, endMs = end))
+                            }
+                        }
+                        if (generated.isEmpty()) {
+                            Toast.makeText(this@EditorActivity, "Речь не распознана", Toast.LENGTH_LONG).show()
+                        } else {
+                            selection = TimelineSelection(SelectionType.SUBTITLE, generated.first().id)
+                            commitProjectChange(project.copy(subtitleBlocks = project.subtitleBlocks.filter { it.kind == "text" } + generated), seekMs = generated.first().startMs)
+                            timelineView.setSelection(selection)
+                            Toast.makeText(this@EditorActivity, "Добавлено реплик: ${generated.size}", Toast.LENGTH_LONG).show()
+                        }
+                    } catch (e: Exception) {
+                        Toast.makeText(this@EditorActivity, "Ошибка распознавания: ${e.message}", Toast.LENGTH_LONG).show()
+                    } finally { progressDialog.dismiss() }
+                }
+            }.show()
+    }
+
+    private fun editSelectedSubtitleStyle() {
+        val block = project.subtitleBlocks.firstOrNull { it.id == selection.id } ?: return
+        val presets = arrayOf("Классика", "Жирный", "Минимализм", "Кино", "Неон")
+        darkDialog().setTitle("Стиль текста")
+            .setItems(presets) { _, which ->
+                val style = SubtitleStyle.template(presets[which]).copy(
+                    horizontalPosition = block.style.horizontalPosition,
+                    verticalPosition = block.style.verticalPosition
+                )
+                updateSubtitleStyle(block, style)
+            }.show()
+    }
+
+    private fun updateSubtitleStyle(block: SubtitleBlock, style: SubtitleStyle) {
+        val updated = project.subtitleBlocks.map { if (it.id == block.id) it.copy(style = style) else it }
+        commitProjectChange(project.copy(subtitleBlocks = updated), seekMs = playheadMs)
+    }
+
+    private fun editSelectedSubtitlePosition() {
+        val block = project.subtitleBlocks.firstOrNull { it.id == selection.id } ?: return
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(12), dp(20), dp(4))
+        }
+        val xLabel = TextView(this).apply { text = "По горизонтали"; setTextColor(colorWhite) }
+        val x = SeekBar(this).apply { max = 100; progress = (block.style.horizontalPosition * 100).toInt().coerceIn(0,100) }
+        val yLabel = TextView(this).apply { text = "По вертикали"; setTextColor(colorWhite) }
+        val y = SeekBar(this).apply { max = 80; progress = ((block.style.verticalPosition - 0.1f) * 100).toInt().coerceIn(0,80) }
+        content.addView(xLabel); content.addView(x); content.addView(yLabel); content.addView(y)
+        darkDialog().setTitle("Положение текста").setView(content)
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Применить") { _, _ ->
+                updateSubtitleStyle(block, block.style.copy(
+                    horizontalPosition = x.progress / 100f,
+                    verticalPosition = (0.1f + y.progress / 100f).coerceIn(0.1f,0.9f)
+                ))
+            }.show()
+    }
+
+    private fun openEditorSplitDialog() {
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(10), dp(20), dp(4))
+        }
+        val mode = Spinner(this).apply {
+            adapter = ArrayAdapter(this@EditorActivity, android.R.layout.simple_spinner_dropdown_item,
+                listOf("По длительности (секунды)", "На количество частей"))
+        }
+        val value = EditText(this).apply {
+            setText("60"); hint = "Например, 30 или 5"; inputType = InputType.TYPE_CLASS_NUMBER
+            setTextColor(colorWhite); setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        val withSubs = CheckBox(this).apply {
+            text = "Вшить субтитры в видео"; setTextColor(colorWhite); isChecked = true
+        }
+        content.addView(mode); content.addView(value); content.addView(withSubs)
+        darkDialog().setTitle("Нарезка видео").setView(content)
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Начать") { _, _ ->
+                val amount = value.text.toString().toIntOrNull()
+                val byCount = mode.selectedItemPosition == 1
+                if (amount == null || amount !in 1..(if (byCount) 500 else 3600)) {
+                    Toast.makeText(this, "Проверь значение нарезки", Toast.LENGTH_SHORT).show()
+                } else exportSplit(amount, byCount, withSubs.isChecked)
+            }.show()
+    }
+
+    private fun exportSplit(amount: Int, byCount: Boolean, withSubs: Boolean) {
+        if (project.videoClips.size != 1) {
+            Toast.makeText(this, "Нарезка пока работает с одним исходным видео. Сначала экспортируй один клип.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val clip = project.videoClips.first()
+        val progress = ProgressBar(this).apply { isIndeterminate = true }
+        val dialog = AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+            .setTitle("Экспорт")
+            .setMessage("Подготовка видео…")
+            .setView(progress).setNegativeButton("Отмена", null).create()
+        dialog.show()
+        lifecycleScope.launch {
+            try {
+                val json = if (withSubs) JSONArray().also { arr ->
+                    project.subtitleBlocks.forEach { block ->
+                        arr.put(org.json.JSONObject().put("start", block.startMs / 1000.0)
+                            .put("end", block.endMs / 1000.0).put("text", block.text))
+                    }
+                }.toString() else null
+                val videos = withContext(Dispatchers.Main) {
+                    VideoSplitter(this@EditorActivity).split(
+                        Uri.parse(clip.uriString),
+                        if (byCount) 60 else amount,
+                        json,
+                        project.subtitleBlocks.firstOrNull()?.style ?: SubtitleStyle(),
+                        if (byCount) amount else null
+                    )
+                }
+                val srt = if (withSubs && json != null) withContext(Dispatchers.IO) {
+                    SubtitleWriter().writeForSegments(json, videos, if (byCount) 60 else amount,
+                        totalDurationMs = clip.sourceDurationMs, partsCount = if (byCount) amount else null)
+                } else emptyList()
+                val published = withContext(Dispatchers.IO) { PublicMediaExporter(this@EditorActivity).publish(videos, srt) }
+                Toast.makeText(this@EditorActivity, "Готово: ${published.first} видео. Movies/ClipForge", Toast.LENGTH_LONG).show()
+            } catch (e: Exception) {
+                Toast.makeText(this@EditorActivity, "Ошибка экспорта: ${e.message}", Toast.LENGTH_LONG).show()
+            } finally { dialog.dismiss() }
+        }
     }
 
     private fun showSubtitleEditDialog(existing: SubtitleBlock?) {
