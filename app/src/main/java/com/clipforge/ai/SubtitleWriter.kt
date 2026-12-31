@@ -10,15 +10,19 @@ class SubtitleWriter {
         json: String,
         videos: List<File>,
         segmentSeconds: Int,
-        segmentDurationMs: Long? = null
+        segmentDurationMs: Long? = null,
+        totalDurationMs: Long? = null,
+        partsCount: Int? = null
     ): List<File> {
         val subtitles = JSONArray(json)
         val result = mutableListOf<File>()
         val segmentMs = segmentDurationMs ?: segmentSeconds * 1000L
 
         for ((index, video) in videos.withIndex()) {
-            val clipStart = index * segmentMs
-            val clipEnd = clipStart + segmentMs
+            val clipStart = if (partsCount != null && totalDurationMs != null)
+                totalDurationMs * index / partsCount else index * segmentMs
+            val clipEnd = if (partsCount != null && totalDurationMs != null)
+                totalDurationMs * (index + 1) / partsCount else clipStart + segmentMs
             val entries = mutableListOf<String>()
             var number = 1
 
@@ -33,7 +37,7 @@ class SubtitleWriter {
                 if (end <= clipStart || start >= clipEnd) continue
 
                 val localStart = (start - clipStart).coerceAtLeast(0)
-                val localEnd = (end - clipStart).coerceAtMost(segmentMs)
+                val localEnd = (end - clipStart).coerceAtMost(clipEnd - clipStart)
 
                 if (localEnd <= localStart) continue
 
