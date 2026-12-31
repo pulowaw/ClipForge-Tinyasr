@@ -12,7 +12,9 @@ data class SubtitleStyle(
     val backgroundEnabled: Boolean = true,
     val strokeEnabled: Boolean = true,
     val strokeColor: Int = Color.BLACK,
-    val strokeWidth: Float = 3.5f
+    val strokeWidth: Float = 3.5f,
+    val horizontalPosition: Float = 0.5f,
+    val animation: String = "Нет"
 ) {
     companion object {
         fun template(name: String): SubtitleStyle = when (name) {
