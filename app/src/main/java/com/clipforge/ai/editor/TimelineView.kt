@@ -112,6 +112,8 @@ class TimelineView @JvmOverloads constructor(
     private var lastTapSubId: String? = null
 
     private val scroller = OverScroller(context)
+    // Keeps the scrub session alive until inertial timeline scrolling has fully stopped.
+    private var flingActive = false
     private var velocityTracker: VelocityTracker? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private var pendingLongPress: Runnable? = null
@@ -213,6 +215,11 @@ class TimelineView @JvmOverloads constructor(
             playheadMs = newMs
             listener?.onScrub(playheadMs)
             postInvalidateOnAnimation()
+        } else if (flingActive) {
+            // ACTION_UP starts a fling but does not end scrubbing. Resume playback only
+            // after the last inertial frame, otherwise EditorActivity stays isScrubbing=true.
+            flingActive = false
+            listener?.onScrubEnd(playheadMs)
         }
     }
 
@@ -527,6 +534,11 @@ class TimelineView @JvmOverloads constructor(
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 parent?.requestDisallowInterceptTouchEvent(true)
+                if (flingActive) {
+                    scroller.forceFinished(true)
+                    flingActive = false
+                    listener?.onScrubEnd(playheadMs)
+                }
                 scroller.forceFinished(true)
                 velocityTracker?.recycle()
                 velocityTracker = VelocityTracker.obtain().apply { addMovement(event) }
@@ -605,6 +617,7 @@ class TimelineView @JvmOverloads constructor(
                             val currentPx = (playheadMs / 1000f * pxPerSecond).toInt()
                             val maxPx = (project.totalDurationMs / 1000f * pxPerSecond).toInt()
                             if (abs(vx) > dp(80f)) {
+                                flingActive = true
                                 scroller.fling(currentPx, 0, (-vx).toInt(), 0, 0, maxPx, 0, 0)
                                 postInvalidateOnAnimation()
                             } else {
