@@ -858,6 +858,15 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
         commitProjectChange(project.copy(subtitleBlocks = updated), seekMs = playheadMs)
     }
 
+    private fun editSelectedSubtitleAnimation() {
+        val block = project.subtitleBlocks.firstOrNull { it.id == selection.id } ?: return
+        val options = arrayOf("Нет", "Появление", "Прыжок", "Плавно")
+        darkDialog().setTitle("Анимация текста").setItems(options) { _, which ->
+            val updated = project.subtitleBlocks.map { if (it.id == block.id) it.copy(style = it.style.copy(animation = options[which])) else it }
+            commitProjectChange(project.copy(subtitleBlocks = updated), seekMs = playheadMs)
+        }.show()
+    }
+
     private fun editSelectedSubtitlePosition() {
         val block = project.subtitleBlocks.firstOrNull { it.id == selection.id } ?: return
         val content = LinearLayout(this).apply {
@@ -1272,14 +1281,20 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
             }
             SelectionType.SUBTITLE -> {
                 val block = project.subtitleBlocks.firstOrNull { it.id == selection.id }
-                addTool("Изменить текст") { if (block != null) showSubtitleEditDialog(block) }
+                addTool("Текст") { if (block != null) showSubtitleEditDialog(block) }
+                addTool("Стиль") { editSelectedSubtitleStyle() }
+                addTool("Положение") { editSelectedSubtitlePosition() }
+                addTool("Анимация") { editSelectedSubtitleAnimation() }
                 addTool("Дублировать") { duplicateSelectedSubtitle() }
                 addTool("Удалить") { deleteSelectedSubtitle() }
             }
             SelectionType.NONE -> {
                 addTool("＋ Видео") { addVideosPicker.launch("video/*") }
+                addTool("＋ Фото") { addVideosPicker.launch("image/*") }
                 addTool("＋ Аудио") { addAudioPicker.launch("audio/*") }
-                addTool("＋ Субтитр") { addSubtitleAtPlayhead() }
+                addTool("＋ Текст") { addTextLayer() }
+                addTool("AI субтитры") { generateAiSubtitles() }
+                addTool("Нарезка") { openEditorSplitDialog() }
                 addTool("Формат") { showAspectRatioDialog() }
             }
         }
