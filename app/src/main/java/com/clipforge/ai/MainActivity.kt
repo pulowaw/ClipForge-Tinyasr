@@ -276,7 +276,7 @@ class MainActivity : ComponentActivity() {
         val uri = selectedVideo ?: run { status.text = "Сначала выбери видео"; return }
         val value = duration.text.toString().toIntOrNull()
         val byCount = splitMode.selectedItemPosition == 1
-        if (value == null || value !in 1..if (byCount) 500 else 3600) {
+        if (value == null || value !in (1..(if (byCount) 500 else 3600))) {
             status.text = if (byCount) "Количество частей: от 1 до 500" else "Длительность: от 1 до 3600 секунд"
             return
         }
@@ -320,7 +320,8 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     val srt = if (makeSubtitles) SubtitleWriter().writeForSegments(
-                        transcript, videos, seconds, actualSegmentMs
+                        transcript, videos, seconds, actualSegmentMs,
+                        if (partsCount != null) durationMs else null, partsCount
                     ) else emptyList()
                     val published = PublicMediaExporter(this@MainActivity).publish(videos, srt)
                     "Создано видео: ${published.first}\nФайлы субтитров: ${published.second}\nСохранено в Movies/ClipForge"
