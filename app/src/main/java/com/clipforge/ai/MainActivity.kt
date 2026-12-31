@@ -321,7 +321,7 @@ class MainActivity : ComponentActivity() {
                     val actualSegmentMs = if (partsCount != null) (durationMs + partsCount - 1) / partsCount else seconds * 1000L
 
                     val splitter = VideoSplitter(this@MainActivity)
-                    val cuts = pendingCutPoints?.toList()?.takeIf { it.isNotEmpty() }
+                    val cuts = pendingCutPoints?.toList()?.filter { it > 0 && it < durationMs }?.distinct()?.sorted()?.takeIf { it.isNotEmpty() }
                     val videos = if (cuts != null) {
                         splitter.splitAtPoints(
                             uri, cuts, if (makeSubtitles) transcript else null, style
