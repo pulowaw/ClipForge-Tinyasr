@@ -41,10 +41,24 @@ class MainActivity : ComponentActivity() {
     private val muted = Color.rgb(155, 164, 183)
     private val white = Color.rgb(245, 247, 255)
 
-    private val picker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        selectedVideo = uri
+    private val picker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
-            startActivity(android.content.Intent(this, EditorActivity::class.java).putExtra(EditorActivity.EXTRA_VIDEO_URI, uri.toString()))
+            selectedVideo = uri
+            // Keep access to the selected document after this picker activity returns,
+            // and explicitly grant the editor access to the same content URI.
+            runCatching {
+                contentResolver.takePersistableUriPermission(
+                    uri,
+                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            val editorIntent = android.content.Intent(this, EditorActivity::class.java).apply {
+                putExtra(EditorActivity.EXTRA_VIDEO_URI, uri.toString())
+                data = uri
+                clipData = android.content.ClipData.newRawUri("ClipForge video", uri)
+                addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(editorIntent)
         } else {
             status.text = "Файл не выбран"
         }
@@ -115,7 +129,7 @@ class MainActivity : ComponentActivity() {
             setTextColor(muted)
             gravity = Gravity.CENTER
         })
-        val choose = actionButton("＋  Выбрать видео") { picker.launch("video/*") }
+        val choose = actionButton("＋  Выбрать видео") { picker.launch(arrayOf("video/*")) }
         root.addView(choose, LinearLayout.LayoutParams(-1, dp(58)).apply { topMargin = dp(28) })
         status = label("ClipForge AI • офлайн-редактор").apply {
             gravity = Gravity.CENTER
