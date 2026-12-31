@@ -42,8 +42,11 @@ class MainActivity : ComponentActivity() {
 
     private val picker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         selectedVideo = uri
-        status.text = if (uri != null) "Видео выбрано — можно настроить нарезку" else "Файл не выбран"
-        status.setTextColor(if (uri != null) Color.rgb(125, 220, 170) else muted)
+        if (uri != null) {
+            startActivity(android.content.Intent(this, EditorActivity::class.java).putExtra(EditorActivity.EXTRA_VIDEO_URI, uri.toString()))
+        } else {
+            status.text = "Файл не выбран"
+        }
     }
 
     private val fontPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
