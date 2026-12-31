@@ -16,12 +16,14 @@ import androidx.activity.ComponentActivity
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import androidx.media3.exoplayer.ExoPlayer
 import java.util.Locale
 import kotlin.math.max
 
+@UnstableApi
 class EditorActivity : ComponentActivity() {
     companion object { const val EXTRA_VIDEO_URI = "clipforge.video_uri" }
 
