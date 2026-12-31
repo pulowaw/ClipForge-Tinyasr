@@ -72,8 +72,9 @@ class VideoSplitter(private val context: Context) {
         val files = mutableListOf<File>()
 
         for (index in 0 until count) {
-            val startMs = index * segmentMs
-            val endMs = minOf(startMs + segmentMs, durationMs)
+            val startMs = if (partsCount != null) durationMs * index / partsCount else index * segmentMs
+            val endMs = if (partsCount != null) durationMs * (index + 1) / partsCount
+                else minOf(startMs + segmentMs, durationMs)
 
             val output = File(
                 outputDir,
