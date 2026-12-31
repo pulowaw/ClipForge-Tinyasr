@@ -15,6 +15,7 @@ import android.provider.OpenableColumns
 import android.text.InputType
 import android.view.Gravity
 import android.view.ScaleGestureDetector
+import android.view.TextureView
 import android.view.View
 import android.view.ViewGroup
 import android.widget.*
@@ -26,8 +27,6 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.ui.AspectRatioFrameLayout
-import androidx.media3.ui.PlayerView
 import com.clipforge.ai.editor.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -78,7 +77,7 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
     private lateinit var redoBtn: TextView
     private lateinit var previewStage: FrameLayout
     private lateinit var previewFrame: FrameLayout
-    private lateinit var playerView: PlayerView
+    private lateinit var playerTextureView: TextureView
     private lateinit var subtitlePreview: TextView
     private lateinit var subtitleLayer: FrameLayout
     private var lastOverlaySignature: String = ""
@@ -151,7 +150,7 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
 
     override fun onDestroy() {
         handler.removeCallbacks(playbackSync)
-        if (::playerView.isInitialized) playerView.player = null
+        if (::playerTextureView.isInitialized) videoPlayer?.clearVideoTextureView(playerTextureView)
         videoPlayer?.release()
         audioPlayer?.release()
         videoPlayer = null
@@ -225,14 +224,12 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
             setBackgroundColor(Color.BLACK)
             clipToOutline = true
         }
-        playerView = PlayerView(this).apply {
-            useController = false
-            setKeepContentOnPlayerReset(true)
-            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+        playerTextureView = TextureView(this).apply {
             setBackgroundColor(Color.BLACK)
+            isOpaque = true
             setOnClickListener { togglePlayback() }
         }
-        previewFrame.addView(playerView, FrameLayout.LayoutParams(-1, -1))
+        previewFrame.addView(playerTextureView, FrameLayout.LayoutParams(-1, -1))
         subtitleLayer = FrameLayout(this)
         previewFrame.addView(subtitleLayer, FrameLayout.LayoutParams(-1, -1))
 
@@ -356,7 +353,7 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
     private fun initPlayers() {
         val vp = ExoPlayer.Builder(this).build()
         videoPlayer = vp
-        playerView.player = vp
+        vp.setVideoTextureView(playerTextureView)
         vp.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 playBtn.text = if (isPlaying) "Ⅱ" else "▶"
