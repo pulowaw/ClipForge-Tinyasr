@@ -72,7 +72,9 @@ class TimelineView @JvmOverloads constructor(
     private val audioTop = videoTop + videoHeight + trackGap
     private val audioHeight = dp(36f)
     private val subTop = audioTop + audioHeight + trackGap
-    private val subHeight = dp(34f)
+    private val subtitleLaneHeight = dp(34f)
+    private val subtitleLaneGap = dp(3f)
+    private val subHeight = subtitleLaneHeight * 3f + subtitleLaneGap * 2f
     private val handleWidth = dp(14f)
     private val handleHitSlop = dp(22f)
     private val cornerRadius = dp(7f)
@@ -416,14 +418,25 @@ class TimelineView @JvmOverloads constructor(
         }
     }
 
+    private fun subtitleLane(block: SubtitleBlock): Int {
+        val laneEnds = LongArray(3) { -1L }
+        val ordered = project.subtitleBlocks.sortedBy { it.startMs }
+        for (item in ordered) {
+            var lane = laneEnds.indexOfFirst { it <= item.startMs }
+            if (lane < 0) lane = 2
+            if (item.id == block.id) return lane
+            laneEnds[lane] = item.endMs
+        }
+        return 0
+    }
+
     private fun drawSubtitleTrack(canvas: Canvas) {
         paintFill.color = colorTrackSlot
         canvas.drawRect(0f, subTop, width.toFloat(), subTop + subHeight, paintFill)
-
         if (project.subtitleBlocks.isEmpty()) {
             val left = max(dp(12f), timeToX(0L))
             val right = max(left + dp(165f), min(width - dp(12f), timeToX(project.videoTrackDurationMs)))
-            rectTmp.set(left, subTop + dp(3f), right, subTop + subHeight - dp(3f))
+            rectTmp.set(left, subTop + dp(3f), right, subTop + subtitleLaneHeight - dp(3f))
             paintFill.color = Color.rgb(28, 33, 44)
             canvas.drawRoundRect(rectTmp, dp(6f), dp(6f), paintFill)
             paintStroke.color = Color.rgb(50, 58, 76)
@@ -434,37 +447,32 @@ class TimelineView @JvmOverloads constructor(
             canvas.drawText("＋ Добавить текст / субтитры", rectTmp.left + dp(10f), rectTmp.centerY() + dp(4f), paintText)
             return
         }
-
         project.subtitleBlocks.forEach { block ->
             val left = timeToX(block.startMs)
             val right = timeToX(block.endMs)
             if (right < -dp(20f) || left > width + dp(20f)) return@forEach
-
-            val isSelected = selection.type == SelectionType.SUBTITLE && selection.id == block.id
-            rectTmp.set(left, subTop + dp(2f), max(left + dp(18f), right), subTop + subHeight - dp(2f))
-
+            val lane = subtitleLane(block)
+            val laneTop = subTop + lane * (subtitleLaneHeight + subtitleLaneGap)
+            val selected = selection.type == SelectionType.SUBTITLE && selection.id == block.id
+            rectTmp.set(left, laneTop + dp(2f), max(left + dp(18f), right), laneTop + subtitleLaneHeight - dp(2f))
             canvas.save()
             clipPath.reset()
             clipPath.addRoundRect(rectTmp, dp(6f), dp(6f), Path.Direction.CW)
             canvas.clipPath(clipPath)
-
-            paintFill.color = if (isSelected) colorLimeDark else colorSubBg
+            paintFill.color = if (selected) colorLimeDark else if (block.kind == "text") Color.rgb(35, 48, 65) else colorSubBg
             canvas.drawRect(rectTmp, paintFill)
-
-            paintText.color = if (isSelected) colorLime else Color.rgb(255, 240, 200)
+            paintText.color = if (selected) colorLime else if (block.kind == "text") Color.rgb(190, 220, 255) else Color.rgb(255, 240, 200)
             paintText.textSize = dp(10.5f)
             val textX = max(rectTmp.left + dp(8f), dp(8f))
             if (textX < rectTmp.right - dp(10f)) {
-                canvas.drawText("T  ${block.text.replace("\n", " ")}", textX, rectTmp.centerY() + dp(3.5f), paintText)
+                val prefix = if (block.kind == "text") "T" else "CC"
+                canvas.drawText(prefix + "  " + block.text.replace("\n", " "), textX, rectTmp.centerY() + dp(3.5f), paintText)
             }
             canvas.restore()
-
-            paintStroke.color = if (isSelected) colorLime else colorSubBorder
-            paintStroke.strokeWidth = if (isSelected) dp(2f) else dp(1f)
+            paintStroke.color = if (selected) colorLime else if (block.kind == "text") Color.rgb(94, 160, 230) else colorSubBorder
+            paintStroke.strokeWidth = if (selected) dp(2f) else dp(1f)
             canvas.drawRoundRect(rectTmp, dp(6f), dp(6f), paintStroke)
-            if (isSelected) {
-                drawTrimHandles(canvas, rectTmp, colorLime)
-            }
+            if (selected) drawTrimHandles(canvas, rectTmp, colorLime)
         }
     }
 
@@ -679,6 +687,9 @@ class TimelineView @JvmOverloads constructor(
         if (selection.type == SelectionType.SUBTITLE && y in subTop..(subTop + subHeight)) {
             val sub = project.subtitleBlocks.firstOrNull { it.id == selection.id }
             if (sub != null) {
+                val lane = subtitleLane(sub)
+                val laneTop = subTop + lane * (subtitleLaneHeight + subtitleLaneGap)
+                if (y !in laneTop..(laneTop + subtitleLaneHeight)) return DragMode.SCROLL
                 val left = timeToX(sub.startMs)
                 val right = timeToX(sub.endMs)
                 activeId = sub.id
@@ -836,7 +847,11 @@ class TimelineView @JvmOverloads constructor(
                 listener?.onAddSubtitleClicked()
                 return
             }
-            val hit = project.subtitleBlocks.firstOrNull { x in timeToX(it.startMs)..timeToX(it.endMs) }
+            val hit = project.subtitleBlocks.firstOrNull {
+                val lane = subtitleLane(it)
+                val laneTop = subTop + lane * (subtitleLaneHeight + subtitleLaneGap)
+                y in laneTop..(laneTop + subtitleLaneHeight) && x in timeToX(it.startMs)..timeToX(it.endMs)
+            }
             if (hit != null) {
                 val now = System.currentTimeMillis()
                 if (hit.id == lastTapSubId && now - lastTapTime < 350L) {
