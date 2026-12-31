@@ -1126,14 +1126,6 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
             }.show()
     }
 
-    private fun showSpeedDialog() {
-        val clip = project.videoClips.firstOrNull { it.id == selection.id } ?: return
-        val values = floatArrayOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
-        darkDialog().setTitle("Скорость").setItems(values.map { "${it}x" }.toTypedArray()) { _, which ->
-            val updated = project.videoClips.map { if (it.id == clip.id) it.copy(speed = values[which]) else it }
-            commitProjectChange(project.copy(videoClips = updated), seekMs = playheadMs)
-        }.show()
-    }
 
     private fun rotateSelectedVideo() {
         val updated = project.videoClips.map {
@@ -1142,19 +1134,6 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
         commitProjectChange(project.copy(videoClips = updated), seekMs = playheadMs)
     }
 
-    private fun duplicateSelectedVideo() {
-        val index = project.videoClips.indexOfFirst { it.id == selection.id }
-        if (index < 0) return
-        val original = project.videoClips[index]
-        val copy = original.copy(id = UUID.randomUUID().toString(), displayName = original.displayName + " (копия)")
-        val updated = project.videoClips.toMutableList().apply { add(index + 1, copy) }
-        selection = TimelineSelection(SelectionType.VIDEO, copy.id)
-        commitProjectChange(project.copy(videoClips = updated), seekMs = playheadMs, keepSelection = true)
-        timelineView.setSelection(selection)
-    }
 
-    private fun deleteSelectedVideo() {
-        val updated = project.videoClips.filterNot { it.id == selection.id }
-        commitProjectChange(project.copy(videoClips = updated), seekMs = playheadMs, keepSelection = false)
-    }
+
 }
