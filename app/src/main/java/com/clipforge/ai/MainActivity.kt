@@ -37,7 +37,7 @@ class MainActivity : ComponentActivity() {
 
     private val bg = Color.rgb(12, 15, 23)
     private val panel = Color.rgb(23, 28, 40)
-    private val accent = Color.rgb(125, 92, 255)
+    private val accent = Color.rgb(184, 255, 46)
     private val muted = Color.rgb(155, 164, 183)
     private val white = Color.rgb(245, 247, 255)
 
@@ -82,7 +82,7 @@ class MainActivity : ComponentActivity() {
         intent.getStringExtra(EditorActivity.EXTRA_VIDEO_URI)?.let { incoming ->
             selectedVideo = Uri.parse(incoming)
             status.text = "Видео выбрано — настрой нарезку и субтитры"
-            status.setTextColor(Color.rgb(125, 220, 170))
+            status.setTextColor(Color.rgb(184, 255, 46))
         }
     }
 
@@ -196,7 +196,7 @@ class MainActivity : ComponentActivity() {
                 val item = array.optJSONObject(i) ?: continue
                 list.addView(TextView(this).apply {
                     text = "${i + 1}.  ${formatTime(item.optDouble("start"))}"
-                    setTextColor(Color.rgb(164, 145, 255)); textSize = 12f
+                    setTextColor(Color.rgb(184, 255, 46)); textSize = 12f
                     setPadding(0, dp(10), 0, dp(4))
                 })
                 val edit = EditText(this).apply {
