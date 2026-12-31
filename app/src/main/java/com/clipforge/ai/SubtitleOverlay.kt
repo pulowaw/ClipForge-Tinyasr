@@ -66,28 +66,25 @@ class SubtitleOverlay(
         strokePaint.textSize = textPaint.textSize
         val maxTextWidth = width * 0.88f
         val lines = mutableListOf<String>()
-        var current = ""
-        for (word in cue.text.split(Regex("\\s+"))) {
-            val candidate = if (current.isEmpty()) word else "$current $word"
-            if (textPaint.measureText(candidate) > maxTextWidth && current.isNotEmpty()) {
-                lines.add(current)
-                current = word
-            } else current = candidate
-        }
-        if (current.isNotEmpty()) lines.add(current)
-
-        // Keep captions readable and compact: at most two lines, with remaining text
-        // wrapped into the second line rather than shrinking the whole video.
-        val visibleLines = if (lines.size <= 2) lines else listOf(
-            lines.first(),
-            lines.drop(1).joinToString(" ").let { rest ->
-                var value = rest
-                while (textPaint.measureText(value) > maxTextWidth && value.contains(' ')) {
-                    value = value.substringBeforeLast(' ')
-                }
-                value
+        for (paragraph in cue.text.split('\\n')) {
+            var current = ""
+            for (word in paragraph.split(Regex("\\\\s+"))) {
+                val candidate = if (current.isEmpty()) word else "$current $word"
+                if (textPaint.measureText(candidate) > maxTextWidth && current.isNotEmpty()) {
+                    lines.add(current)
+                    current = word
+                } else current = candidate
             }
+            if (current.isNotEmpty()) lines.add(current)
+        }
+        val visibleLines = if (lines.size <= 2) lines else listOf(
+            lines.first(), lines.drop(1).joinToString(" ")
         )
+        while (visibleLines.any { textPaint.measureText(it) > maxTextWidth } &&
+            textPaint.textSize > width * style.textSize * 0.72f) {
+            textPaint.textSize *= 0.96f
+        }
+        strokePaint.textSize = textPaint.textSize
 
         val lineHeight = textPaint.fontSpacing
         val paddingX = width * 0.035f
