@@ -85,11 +85,11 @@ class SubtitleWriter {
                 val localStart = (start - clipStart).coerceAtLeast(0)
                 val localEnd = (end - clipStart).coerceAtMost(clipEnd - clipStart)
                 if (localEnd <= localStart) continue
-                entries.add("$number\\n${timestamp(localStart)} --> ${timestamp(localEnd)}\\n$text")
+                entries.add("$number\n${timestamp(localStart)} --> ${timestamp(localEnd)}\n$text")
                 number++
             }
             val srt = File(video.parentFile, video.nameWithoutExtension + ".srt")
-            srt.writeText(if (entries.isEmpty()) "" else entries.joinToString("\\n\\n") + "\\n", Charsets.UTF_8)
+            srt.writeText(if (entries.isEmpty()) "" else entries.joinToString("\n\n") + "\n", Charsets.UTF_8)
             result.add(srt)
         }
         return result
