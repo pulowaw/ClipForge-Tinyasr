@@ -1,6 +1,8 @@
 package com.clipforge.ai
 
-import android.graphics.Bitmap
+import android.app.AlertDialog
+import android.content.Intent
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -9,323 +11,990 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.OpenableColumns
+import android.text.InputType
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.widget.*
 import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
-import androidx.media3.exoplayer.ExoPlayer
+import com.clipforge.ai.editor.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
+import java.util.UUID
+import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
 
 @UnstableApi
-class EditorActivity : ComponentActivity() {
-    companion object { const val EXTRA_VIDEO_URI = "clipforge.video_uri"
-        const val EXTRA_CUT_POINTS = "clipforge.cut_points" }
+class EditorActivity : ComponentActivity(), TimelineView.Listener {
 
-    private val bg = Color.rgb(10, 11, 15)
-    private val panel = Color.rgb(25, 27, 34)
-    private val accent = Color.rgb(183, 255, 54)
-    private val white = Color.WHITE
-    private var player: ExoPlayer? = null
+    companion object {
+        const val EXTRA_VIDEO_URI = "clipforge.video_uri"
+        const val EXTRA_CUT_POINTS = "clipforge.cut_points"
+    }
+
+    // Palette: Dark studio + electric lime accents
+    private val colorBg = Color.rgb(11, 12, 16)
+    private val colorSurface = Color.rgb(20, 22, 30)
+    private val colorCard = Color.rgb(29, 32, 43)
+    private val colorBorder = Color.rgb(46, 51, 68)
+    private val colorLime = Color.rgb(184, 255, 46)
+    private val colorWhite = Color.rgb(246, 248, 255)
+    private val colorMuted = Color.rgb(148, 156, 178)
+    private val colorDanger = Color.rgb(255, 92, 108)
+
+    private var project = EditorProject()
+    private val history = ProjectHistory()
+    private var selection = TimelineSelection()
+    private var playheadMs = 0L
+    private var isScrubbing = false
+    private var pendingTrimSnapshot: EditorProject? = null
+
+    private var videoPlayer: ExoPlayer? = null
+    private var audioPlayer: ExoPlayer? = null
+    private var loadedAudioUri: String? = null
+    private lateinit var thumbnailCache: ThumbnailCache
+
+    // Views
+    private lateinit var titleView: TextView
+    private lateinit var ratioChip: TextView
+    private lateinit var undoBtn: TextView
+    private lateinit var redoBtn: TextView
+    private lateinit var previewStage: FrameLayout
+    private lateinit var previewFrame: FrameLayout
     private lateinit var playerView: PlayerView
+    private lateinit var subtitlePreview: TextView
+    private lateinit var playBtn: TextView
     private lateinit var timeLabel: TextView
-    private lateinit var seek: SeekBar
-    private lateinit var timeline: LinearLayout
-    private lateinit var playButton: TextView
-    private lateinit var muteButton: TextView
-    private lateinit var splitInfo: TextView
-    private var durationMs = 0L
-    private var dragging = false
-    private var muted = false
-    private var speedIndex = 1
-    private val speeds = floatArrayOf(0.5f, 1f, 1.5f, 2f)
-    private val splitPoints = mutableListOf<Long>()
+    private lateinit var zoomBadge: TextView
+    private lateinit var timelineView: TimelineView
+    private lateinit var bottomToolsContainer: LinearLayout
+
     private val handler = Handler(Looper.getMainLooper())
-    private val ticker = object : Runnable {
+    private val playbackSync = object : Runnable {
         override fun run() {
-            val p = player
-            if (p != null) {
-                val pos = p.currentPosition.coerceAtLeast(0)
-                if (!dragging && durationMs > 0) seek.progress = (pos * 1000 / durationMs).toInt().coerceIn(0, 1000)
-                timeLabel.text = "${clock(pos)}  /  ${clock(durationMs)}"
+            val vp = videoPlayer
+            if (vp != null && vp.isPlaying && !isScrubbing && project.videoClips.isNotEmpty()) {
+                val idx = vp.currentMediaItemIndex.coerceIn(0, project.videoClips.lastIndex)
+                val clip = project.videoClips[idx]
+                val posInWindow = vp.currentPosition.coerceIn(0L, clip.trimmedSourceDurationMs)
+                val globalMs = project.videoClipStartMs(idx) + (posInWindow / clip.speed).toLong()
+                playheadMs = globalMs.coerceIn(0L, project.totalDurationMs)
+                timelineView.setPlayheadMs(playheadMs, fromPlayback = true)
+                updateTimeUi()
+                updateSubtitlePreview()
+                syncAudioPlayback(playheadMs, shouldPlay = true)
             }
-            handler.postDelayed(this, 150)
+            handler.postDelayed(this, 32)
         }
+    }
+
+    private val addVideosPicker = registerForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
+        if (uris.isNotEmpty()) appendVideos(uris)
+    }
+
+    private val addAudioPicker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) importAudioClip(uri)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = bg
-        window.navigationBarColor = bg
-        val raw = intent.getStringExtra(EXTRA_VIDEO_URI) ?: run { finish(); return }
-        val uri = Uri.parse(raw)
-        setContentView(buildEditor())
-        setupPlayer(uri)
-        buildThumbnails(uri)
-        handler.post(ticker)
+        window.statusBarColor = colorBg
+        window.navigationBarColor = colorBg
+
+        val rawUri = intent.getStringExtra(EXTRA_VIDEO_URI) ?: run {
+            finish()
+            return
+        }
+
+        thumbnailCache = ThumbnailCache(this)
+        setContentView(buildEditorUi())
+        initPlayers()
+        loadInitialVideo(Uri.parse(rawUri))
+        handler.post(playbackSync)
     }
 
-    private fun buildEditor(): View {
+    private fun darkDialog() = AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+
+    private fun buildEditorUi(): View {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(bg)
-            setPadding(dp(12), dp(8), dp(12), dp(8))
+            setBackgroundColor(colorBg)
         }
-        val top = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; orientation = LinearLayout.HORIZONTAL }
-        top.addView(toolText("‹", 30f) { finish() }, LinearLayout.LayoutParams(dp(42), dp(48)))
-        top.addView(TextView(this).apply {
-            text = "Проект 01"; setTextColor(white); textSize = 16f
-            typeface = Typeface.DEFAULT_BOLD
-        }, LinearLayout.LayoutParams(0, -2, 1f))
-        top.addView(toolText("Вписать ▾", 13f) { showResolution() })
-        top.addView(toolText("Экспорт", 14f, true) { openProcessing() }, LinearLayout.LayoutParams(dp(86), dp(38)))
-        root.addView(top)
 
+        // 1. Top Header Bar
+        val topBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), dp(8), dp(12), dp(8))
+            setBackgroundColor(colorSurface)
+        }
+        topBar.addView(iconTextButton("‹", 28f) { finish() }, LinearLayout.LayoutParams(dp(40), dp(40)))
+
+        titleView = TextView(this).apply {
+            text = project.title
+            setTextColor(colorWhite)
+            textSize = 15f
+            typeface = Typeface.DEFAULT_BOLD
+            setSingleLine(true)
+            setPadding(dp(4), 0, dp(8), 0)
+            setOnClickListener { showRenameDialog() }
+        }
+        topBar.addView(titleView, LinearLayout.LayoutParams(0, -2, 1f))
+
+        undoBtn = iconTextButton("↶", 20f) { performUndo() }
+        redoBtn = iconTextButton("↷", 20f) { performRedo() }
+        topBar.addView(undoBtn, LinearLayout.LayoutParams(dp(36), dp(36)))
+        topBar.addView(redoBtn, LinearLayout.LayoutParams(dp(36), dp(36)))
+
+        ratioChip = TextView(this).apply {
+            text = "${project.aspectRatio.label} ▾"
+            textSize = 12f
+            setTextColor(colorWhite)
+            gravity = Gravity.CENTER
+            background = pillDrawable(colorCard, colorBorder, 10)
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            setOnClickListener { showAspectRatioDialog() }
+        }
+        topBar.addView(ratioChip, LinearLayout.LayoutParams(-2, dp(34)).apply { marginStart = dp(6) })
+
+        val exportBtn = TextView(this).apply {
+            text = "Экспорт"
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.BLACK)
+            gravity = Gravity.CENTER
+            background = pillDrawable(colorLime, colorLime, 10)
+            setPadding(dp(14), dp(6), dp(14), dp(6))
+            setOnClickListener { openExportFlow() }
+        }
+        topBar.addView(exportBtn, LinearLayout.LayoutParams(-2, dp(34)).apply { marginStart = dp(8) })
+        root.addView(topBar, LinearLayout.LayoutParams(-1, -2))
+
+        // 2. Preview Stage
+        previewStage = FrameLayout(this).apply {
+            setBackgroundColor(Color.rgb(6, 7, 10))
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        previewFrame = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+            clipToOutline = true
+        }
         playerView = PlayerView(this).apply {
             useController = false
-            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
             setBackgroundColor(Color.BLACK)
+            setOnClickListener { togglePlayback() }
         }
-        root.addView(playerView, LinearLayout.LayoutParams(-1, 0, 1.05f))
+        previewFrame.addView(playerView, FrameLayout.LayoutParams(-1, -1))
 
-        val controls = LinearLayout(this).apply {
+        subtitlePreview = TextView(this).apply {
+            visibility = View.GONE
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            textSize = 16f
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            background = pillDrawable(Color.argb(185, 0, 0, 0), Color.TRANSPARENT, 8)
+            setShadowLayer(4f, 0f, 2f, Color.BLACK)
+        }
+        previewFrame.addView(
+            subtitlePreview,
+            FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+                bottomMargin = dp(24)
+                leftMargin = dp(12)
+                rightMargin = dp(12)
+            }
+        )
+        previewStage.addView(previewFrame, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
+        previewStage.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updatePreviewAspectRatio() }
+        root.addView(previewStage, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        // 3. Transport Bar
+        val transport = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(4), dp(8), dp(4), dp(8))
+            setBackgroundColor(colorSurface)
+            setPadding(dp(12), dp(6), dp(12), dp(6))
         }
-        playButton = toolText("▶", 24f) { togglePlayback() }
-        controls.addView(playButton, LinearLayout.LayoutParams(dp(52), dp(42)))
-        timeLabel = TextView(this).apply { text = "00:00  /  00:00"; setTextColor(Color.LTGRAY); textSize = 12f }
-        controls.addView(timeLabel, LinearLayout.LayoutParams(0, -2, 1f))
-        controls.addView(toolText("↶", 22f) { seekTo((player?.currentPosition ?: 0L) - 3000) })
-        controls.addView(toolText("↷", 22f) { seekTo((player?.currentPosition ?: 0L) + 3000) })
-        root.addView(controls)
-
-        val timelineCard = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = rounded(panel, 12)
-            setPadding(dp(8), dp(10), dp(8), dp(10))
+        timeLabel = TextView(this).apply {
+            text = "00:00.0 / 00:00.0"
+            setTextColor(colorWhite)
+            textSize = 12f
+            typeface = Typeface.MONOSPACE
         }
-        val timelineHeader = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        timelineHeader.addView(TextView(this).apply {
-            text = "ВИДЕО"; setTextColor(Color.LTGRAY); textSize = 10f; letterSpacing = .12f
-        }, LinearLayout.LayoutParams(0, -2, 1f))
-        splitInfo = TextView(this).apply { text = "Разрезы: 0"; setTextColor(accent); textSize = 11f }
-        timelineHeader.addView(splitInfo)
-        timelineCard.addView(timelineHeader)
-        val horizontal = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
-        timeline = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        horizontal.addView(timeline)
-        timelineCard.addView(horizontal, LinearLayout.LayoutParams(-1, dp(68)).apply { topMargin = dp(8) })
+        transport.addView(timeLabel, LinearLayout.LayoutParams(0, -2, 1f))
 
-        seek = SeekBar(this).apply {
-            max = 1000
-            progressTintList = android.content.res.ColorStateList.valueOf(accent)
-            thumbTintList = android.content.res.ColorStateList.valueOf(white)
-            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(Color.DKGRAY)
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(s: SeekBar?, value: Int, fromUser: Boolean) {
-                    if (fromUser && durationMs > 0) timeLabel.text = "${clock(durationMs * value / 1000)}  /  ${clock(durationMs)}"
-                }
-                override fun onStartTrackingTouch(s: SeekBar?) { dragging = true }
-                override fun onStopTrackingTouch(s: SeekBar?) {
-                    dragging = false
-                    if (durationMs > 0) seekTo(durationMs * (s?.progress ?: 0) / 1000)
-                }
-            })
+        transport.addView(iconTextButton("−1с", 12f) { seekGlobal(playheadMs - 1000L) }, LinearLayout.LayoutParams(dp(40), dp(36)))
+
+        playBtn = TextView(this).apply {
+            text = "▶"
+            textSize = 18f
+            setTextColor(Color.BLACK)
+            gravity = Gravity.CENTER
+            background = pillDrawable(colorLime, colorLime, 18)
+            setOnClickListener { togglePlayback() }
         }
-        timelineCard.addView(seek, LinearLayout.LayoutParams(-1, dp(26)))
-        root.addView(timelineCard, LinearLayout.LayoutParams(-1, dp(142)).apply { topMargin = dp(8) })
+        transport.addView(playBtn, LinearLayout.LayoutParams(dp(46), dp(36)).apply {
+            marginStart = dp(6)
+            marginEnd = dp(6)
+        })
 
-        val trackButtons = LinearLayout(this).apply {
+        transport.addView(iconTextButton("+1с", 12f) { seekGlobal(playheadMs + 1000L) }, LinearLayout.LayoutParams(dp(40), dp(36)))
+
+        val rightBox = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+        }
+        zoomBadge = TextView(this).apply {
+            text = "1.0x"
+            textSize = 11f
+            setTextColor(colorLime)
+            gravity = Gravity.CENTER
+            background = pillDrawable(colorCard, colorBorder, 8)
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+            setOnClickListener { timelineView.resetZoom() }
+        }
+        rightBox.addView(zoomBadge)
+        transport.addView(rightBox, LinearLayout.LayoutParams(0, -2, 1f))
+        root.addView(transport, LinearLayout.LayoutParams(-1, -2))
+
+        // 4. Multi-Track Timeline + quick "+ Клип" button
+        val timelineWrap = FrameLayout(this).apply {
+            setBackgroundColor(Color.rgb(15, 17, 23))
+        }
+        timelineView = TimelineView(this).apply {
+            attachThumbnailCache(thumbnailCache)
+            listener = this@EditorActivity
+        }
+        timelineWrap.addView(timelineView, FrameLayout.LayoutParams(-1, -2))
+
+        val quickAddClip = TextView(this).apply {
+            text = "＋"
+            textSize = 19f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.BLACK)
+            gravity = Gravity.CENTER
+            background = pillDrawable(colorLime, colorBg, 10)
+            setOnClickListener { addVideosPicker.launch("video/*") }
+        }
+        timelineWrap.addView(
+            quickAddClip,
+            FrameLayout.LayoutParams(dp(34), dp(34), Gravity.END or Gravity.TOP).apply {
+                topMargin = dp(47)
+                marginEnd = dp(10)
+            }
+        )
+        root.addView(timelineWrap, LinearLayout.LayoutParams(-1, -2))
+
+        // 5. Context-Aware Bottom Toolbar
+        val toolBarBg = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            setBackgroundColor(colorSurface)
+            setPadding(dp(6), dp(6), dp(6), dp(10))
+        }
+        bottomToolsContainer = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(8), 0, dp(4))
         }
-        trackButtons.addView(trackLabel("＋ Добавить аудио"), LinearLayout.LayoutParams(0, dp(38), 1f))
-        trackButtons.addView(trackLabel("＋ Текст"), LinearLayout.LayoutParams(0, dp(38), 1f))
-        root.addView(trackButtons)
+        toolBarBg.addView(bottomToolsContainer)
+        root.addView(toolBarBg, LinearLayout.LayoutParams(-1, dp(74)))
 
-        val toolScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
-        val tools = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(10), 0, dp(8))
-        }
-        tools.addView(bottomTool("✂", "Разделить") { addSplit() })
-        tools.addView(bottomTool("◷", "Скорость") { changeSpeed() })
-        muteButton = bottomTool("◖", "Звук") { toggleMute() }
-        tools.addView(muteButton)
-        tools.addView(bottomTool("T", "Субтитры") { openProcessing() })
-        tools.addView(bottomTool("▣", "Кадр") { showResolution() })
-        tools.addView(bottomTool("⋯", "Ещё") { showMoreTools() })
-        toolScroll.addView(tools)
-        root.addView(toolScroll)
+        updateUndoRedoUi()
+        rebuildBottomTools()
         return root
     }
 
-    private fun setupPlayer(uri: Uri) {
-        val exo = ExoPlayer.Builder(this).build()
-        player = exo
-        playerView.player = exo
-        exo.setMediaItem(MediaItem.fromUri(uri))
-        exo.prepare()
-        exo.playWhenReady = false
-        exo.addListener(object : Player.Listener {
-            override fun onPlaybackStateChanged(state: Int) {
-                if (state == Player.STATE_READY) {
-                    durationMs = max(0L, exo.duration)
-                    timeLabel.text = "${clock(0)}  /  ${clock(durationMs)}"
-                }
-            }
+    private fun initPlayers() {
+        val vp = ExoPlayer.Builder(this).build()
+        videoPlayer = vp
+        playerView.player = vp
+        vp.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
-                playButton.text = if (isPlaying) "Ⅱ" else "▶"
+                playBtn.text = if (isPlaying) "Ⅱ" else "▶"
+                if (!isPlaying) audioPlayer?.pause()
+            }
+
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                applyActiveClipPlaybackParams()
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_ENDED) {
+                    playheadMs = project.totalDurationMs
+                    timelineView.setPlayheadMs(playheadMs)
+                    updateTimeUi()
+                    audioPlayer?.pause()
+                }
             }
         })
+
+        audioPlayer = ExoPlayer.Builder(this).build()
     }
 
-    private fun buildThumbnails(uri: Uri) {
-        Thread {
-            val retriever = MediaMetadataRetriever()
-            val frames = mutableListOf<Bitmap>()
-            try {
-                retriever.setDataSource(this, uri)
-                val d = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-                durationMs = d
-                val count = 9
-                for (i in 0 until count) {
-                    val time = if (count <= 1) 0L else d * i / count
-                    val frame = retriever.getFrameAtTime(time * 1000, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                    if (frame != null) frames.add(Bitmap.createScaledBitmap(frame, dp(72), dp(60), true))
-                }
-            } catch (_: Exception) {
-            } finally { retriever.release() }
-            runOnUiThread {
-                frames.forEachIndexed { index, bitmap ->
-                    val image = ImageView(this).apply {
-                        setImageBitmap(bitmap)
-                        scaleType = ImageView.ScaleType.CENTER_CROP
-                        setOnClickListener { if (durationMs > 0) seekTo(durationMs * index / max(1, frames.size - 1)) }
-                    }
-                    timeline.addView(image, LinearLayout.LayoutParams(dp(72), dp(60)).apply {
-                        rightMargin = dp(2)
-                    })
-                }
-                if (frames.isEmpty()) timeline.addView(TextView(this).apply {
-                    text = "Не удалось создать миниатюры"; setTextColor(Color.LTGRAY); textSize = 12f
-                })
+    private fun loadInitialVideo(uri: Uri) {
+        lifecycleScope.launch {
+            val clip = withContext(Dispatchers.IO) { readVideoClipMetadata(uri) }
+            if (clip == null) {
+                Toast.makeText(this@EditorActivity, "Не удалось открыть видео", Toast.LENGTH_LONG).show()
+                finish()
+                return@launch
             }
-        }.start()
+            project = project.copy(videoClips = listOf(clip))
+            applyProjectToUiAndPlayer(seekMs = 0L, keepSelection = false)
+        }
+    }
+
+    private fun appendVideos(uris: List<Uri>) {
+        lifecycleScope.launch {
+            val loaded = withContext(Dispatchers.IO) { uris.mapNotNull { readVideoClipMetadata(it) } }
+            if (loaded.isEmpty()) {
+                Toast.makeText(this@EditorActivity, "Не удалось прочитать выбранные видео", Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            val insertAtMs = project.videoTrackDurationMs
+            commitProjectChange(project.copy(videoClips = project.videoClips + loaded), seekMs = insertAtMs)
+            Toast.makeText(this@EditorActivity, "Добавлено клипов: ${loaded.size}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun importAudioClip(uri: Uri) {
+        lifecycleScope.launch {
+            val audio = withContext(Dispatchers.IO) { readAudioClipMetadata(uri, playheadMs) }
+            if (audio == null) {
+                Toast.makeText(this@EditorActivity, "Не удалось открыть аудиофайл", Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            val updated = project.copy(audioClips = project.audioClips + audio)
+            commitProjectChange(updated, seekMs = playheadMs)
+            selection = TimelineSelection(SelectionType.AUDIO, audio.id)
+            timelineView.setSelection(selection)
+            rebuildBottomTools()
+            Toast.makeText(this@EditorActivity, "Аудио добавлено: ${audio.title}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun readVideoClipMetadata(uri: Uri): VideoClip? {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(this, uri)
+            val dur = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+            if (dur <= 0L) null else VideoClip(
+                uriString = uri.toString(),
+                displayName = queryDisplayName(uri) ?: "Клип",
+                sourceDurationMs = dur,
+                trimStartMs = 0L,
+                trimEndMs = dur
+            )
+        } catch (_: Exception) {
+            null
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
+
+    private fun readAudioClipMetadata(uri: Uri, startAtMs: Long): AudioClip? {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(this, uri)
+            val dur = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+            if (dur <= 0L) null else AudioClip(
+                uriString = uri.toString(),
+                title = queryDisplayName(uri) ?: "Аудио",
+                sourceDurationMs = dur,
+                trimStartMs = 0L,
+                trimEndMs = dur,
+                timelineStartMs = startAtMs
+            )
+        } catch (_: Exception) {
+            null
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
+
+    private fun queryDisplayName(uri: Uri): String? {
+        return runCatching {
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) c.getString(0)?.substringBeforeLast('.') else null
+            }
+        }.getOrNull()
+    }
+
+    private fun commitProjectChange(newProject: EditorProject, seekMs: Long = playheadMs, keepSelection: Boolean = true) {
+        history.pushSnapshot(project)
+        project = newProject
+        applyProjectToUiAndPlayer(seekMs, keepSelection)
+    }
+
+    private fun applyProjectToUiAndPlayer(seekMs: Long, keepSelection: Boolean = true) {
+        val wasPlaying = videoPlayer?.isPlaying == true
+        videoPlayer?.pause()
+        audioPlayer?.pause()
+
+        titleView.text = project.title
+        ratioChip.text = "${project.aspectRatio.label} ▾"
+        timelineView.setProject(project, keepSelection)
+        selection = timelineView.selection
+
+        rebuildVideoPlaylist()
+        prepareAudioTrack()
+
+        playheadMs = seekMs.coerceIn(0L, project.totalDurationMs)
+        timelineView.setPlayheadMs(playheadMs)
+        seekVideoPlayerToGlobal(playheadMs)
+        updatePreviewAspectRatio()
+        updateTimeUi()
+        updateSubtitlePreview()
+        updateUndoRedoUi()
+        rebuildBottomTools()
+
+        if (wasPlaying && playheadMs < project.totalDurationMs) {
+            videoPlayer?.play()
+            syncAudioPlayback(playheadMs, shouldPlay = true)
+        }
+    }
+
+    private fun rebuildVideoPlaylist() {
+        val vp = videoPlayer ?: return
+        val items = project.videoClips.map { clip ->
+            MediaItem.Builder()
+                .setUri(Uri.parse(clip.uriString))
+                .setClippingConfiguration(
+                    MediaItem.ClippingConfiguration.Builder()
+                        .setStartPositionMs(clip.trimStartMs)
+                        .setEndPositionMs(clip.trimEndMs)
+                        .build()
+                )
+                .build()
+        }
+        vp.setMediaItems(items, true)
+        vp.prepare()
+    }
+
+    private fun prepareAudioTrack() {
+        val ap = audioPlayer ?: return
+        val firstAudio = project.audioClips.firstOrNull()
+        if (firstAudio == null) {
+            loadedAudioUri = null
+            ap.stop()
+            ap.clearMediaItems()
+            return
+        }
+        if (loadedAudioUri != firstAudio.uriString) {
+            loadedAudioUri = firstAudio.uriString
+            ap.setMediaItem(MediaItem.fromUri(Uri.parse(firstAudio.uriString)))
+            ap.prepare()
+        }
+        ap.volume = if (firstAudio.muted) 0f else firstAudio.volume
+    }
+
+    private fun syncAudioPlayback(globalMs: Long, shouldPlay: Boolean) {
+        val ap = audioPlayer ?: return
+        val audio = project.audioClips.firstOrNull() ?: return
+        ap.volume = if (audio.muted) 0f else audio.volume
+
+        val inRange = globalMs in audio.timelineStartMs until audio.timelineEndMs
+        if (!inRange) {
+            if (ap.isPlaying) ap.pause()
+            return
+        }
+        val desiredPos = (audio.trimStartMs + (globalMs - audio.timelineStartMs))
+            .coerceIn(0L, audio.sourceDurationMs)
+        if (abs(ap.currentPosition - desiredPos) > 150L) {
+            ap.seekTo(desiredPos)
+        }
+        if (shouldPlay && !ap.isPlaying) ap.play()
+        if (!shouldPlay && ap.isPlaying) ap.pause()
+    }
+
+    private fun applyActiveClipPlaybackParams() {
+        val vp = videoPlayer ?: return
+        val idx = vp.currentMediaItemIndex
+        val clip = project.videoClips.getOrNull(idx) ?: return
+        vp.playbackParameters = PlaybackParameters(clip.speed)
+        vp.volume = if (clip.muted) 0f else clip.volume
+    }
+
+    private fun seekGlobal(targetMs: Long) {
+        playheadMs = targetMs.coerceIn(0L, project.totalDurationMs)
+        timelineView.setPlayheadMs(playheadMs)
+        seekVideoPlayerToGlobal(playheadMs)
+        syncAudioPlayback(playheadMs, shouldPlay = videoPlayer?.isPlaying == true)
+        updateTimeUi()
+        updateSubtitlePreview()
+    }
+
+    private fun seekVideoPlayerToGlobal(globalMs: Long) {
+        val vp = videoPlayer ?: return
+        val loc = project.findVideoClipAt(globalMs) ?: return
+        vp.seekTo(loc.index, loc.offsetInTrimmedSourceMs)
+        vp.playbackParameters = PlaybackParameters(loc.clip.speed)
+        vp.volume = if (loc.clip.muted) 0f else loc.clip.volume
     }
 
     private fun togglePlayback() {
-        val p = player ?: return
-        if (p.isPlaying) p.pause() else p.play()
+        val vp = videoPlayer ?: return
+        if (vp.isPlaying) {
+            vp.pause()
+            audioPlayer?.pause()
+        } else {
+            if (playheadMs >= project.totalDurationMs - 60L) {
+                seekGlobal(0L)
+            }
+            applyActiveClipPlaybackParams()
+            vp.play()
+            syncAudioPlayback(playheadMs, shouldPlay = true)
+        }
     }
 
-    private fun seekTo(position: Long) {
-        player?.seekTo(position.coerceIn(0L, max(0L, durationMs)))
-    }
+    // ---- Editing Actions ----
 
-    private fun addSplit() {
-        val pos = player?.currentPosition ?: return
-        if (pos < 250 || pos > durationMs - 250) {
-            Toast.makeText(this, "Поставь курсор внутри видео", Toast.LENGTH_SHORT).show()
+    private fun splitAtPlayhead() {
+        val loc = project.findVideoClipAt(playheadMs) ?: return
+        val clip = loc.clip
+        val splitSourceMs = clip.trimStartMs + loc.offsetInTrimmedSourceMs
+        val minPartMs = max(250L, (250L * clip.speed).toLong())
+        if (splitSourceMs - clip.trimStartMs < minPartMs || clip.trimEndMs - splitSourceMs < minPartMs) {
+            Toast.makeText(this, "Сдвинь курсор ближе к центру клипа", Toast.LENGTH_SHORT).show()
             return
         }
-        if (splitPoints.none { kotlin.math.abs(it - pos) < 250 }) splitPoints.add(pos)
-        splitPoints.sort()
-        splitInfo.text = "Разрезы: ${splitPoints.size}"
-        Toast.makeText(this, "Точка разделения: ${clock(pos)}", Toast.LENGTH_SHORT).show()
+        val leftClip = clip.copy(trimEndMs = splitSourceMs)
+        val rightClip = clip.copy(
+            id = UUID.randomUUID().toString(),
+            trimStartMs = splitSourceMs
+        )
+        val updated = project.videoClips.toMutableList().apply {
+            set(loc.index, leftClip)
+            add(loc.index + 1, rightClip)
+        }
+        selection = TimelineSelection(SelectionType.VIDEO, rightClip.id)
+        commitProjectChange(project.copy(videoClips = updated), seekMs = playheadMs)
+        timelineView.setSelection(selection)
+        rebuildBottomTools()
+        Toast.makeText(this, "Клип разделён", Toast.LENGTH_SHORT).show()
     }
 
-    private fun changeSpeed() {
-        speedIndex = (speedIndex + 1) % speeds.size
-        val speed = speeds[speedIndex]
-        player?.playbackParameters = PlaybackParameters(speed)
-        Toast.makeText(this, "Скорость предпросмотра: ${speed}x", Toast.LENGTH_SHORT).show()
+    private fun duplicateSelectedVideo() {
+        val idx = project.videoClips.indexOfFirst { it.id == selection.id }
+        if (idx < 0) return
+        val copy = project.videoClips[idx].copy(id = UUID.randomUUID().toString())
+        val updated = project.videoClips.toMutableList().apply { add(idx + 1, copy) }
+        selection = TimelineSelection(SelectionType.VIDEO, copy.id)
+        commitProjectChange(project.copy(videoClips = updated), seekMs = project.videoClipStartMs(idx) + copy.timelineDurationMs)
+        timelineView.setSelection(selection)
+        rebuildBottomTools()
     }
 
-    private fun toggleMute() {
-        muted = !muted
-        player?.volume = if (muted) 0f else 1f
-        muteButton.text = if (muted) "×\nБез звука" else "◖\nЗвук"
+    private fun deleteSelectedVideo() {
+        if (project.videoClips.size <= 1) {
+            Toast.makeText(this, "В проекте должен остаться хотя бы 1 клип", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val idx = project.videoClips.indexOfFirst { it.id == selection.id }
+        if (idx < 0) return
+        val updated = project.videoClips.toMutableList().apply { removeAt(idx) }
+        commitProjectChange(project.copy(videoClips = updated), seekMs = min(playheadMs, updated.sumOf { it.timelineDurationMs }), keepSelection = false)
     }
 
-    private fun showResolution() {
-        val options = arrayOf("Вписать целиком", "Заполнить экран (обрезка)", "Растянуть")
-        android.app.AlertDialog.Builder(this).setTitle("Отображение в предпросмотре")
-            .setItems(options) { _, which ->
-                playerView.resizeMode = when (which) {
-                    1 -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                    2 -> AspectRatioFrameLayout.RESIZE_MODE_FILL
-                    else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+    private fun moveSelectedVideo(delta: Int) {
+        val idx = project.videoClips.indexOfFirst { it.id == selection.id }
+        val target = idx + delta
+        if (idx < 0 || target !in project.videoClips.indices) return
+        val updated = project.videoClips.toMutableList()
+        val item = updated.removeAt(idx)
+        updated.add(target, item)
+        commitProjectChange(project.copy(videoClips = updated), seekMs = playheadMs)
+    }
+
+    private fun showSpeedDialog() {
+        val idx = project.videoClips.indexOfFirst { it.id == selection.id }
+        if (idx < 0) return
+        val clip = project.videoClips[idx]
+        var chosenSpeed = clip.speed
+
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(12), dp(20), dp(6))
+        }
+        val valueLabel = TextView(this).apply {
+            text = String.format(Locale.US, "Скорость: %.2fx", chosenSpeed)
+            textSize = 18f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(colorLime)
+            gravity = Gravity.CENTER
+        }
+        box.addView(valueLabel)
+
+        val seekBar = SeekBar(this).apply {
+            max = 75 // 0.25x .. 4.00x (step 0.05x)
+            progress = ((chosenSpeed - 0.25f) / 0.05f).roundToInt().coerceIn(0, 75)
+            progressTintList = ColorStateList.valueOf(colorLime)
+            thumbTintList = ColorStateList.valueOf(Color.WHITE)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) {
+                    chosenSpeed = 0.25f + p * 0.05f
+                    valueLabel.text = String.format(Locale.US, "Скорость: %.2fx", chosenSpeed)
                 }
-            }.show()
-    }
+                override fun onStartTrackingTouch(s: SeekBar?) = Unit
+                override fun onStopTrackingTouch(s: SeekBar?) = Unit
+            })
+        }
+        box.addView(seekBar, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
 
-
-    private fun showMoreTools() {
-        android.app.AlertDialog.Builder(this).setTitle("Инструменты")
-            .setItems(arrayOf("В начало", "В конец", "Очистить точки разделения", "Информация о видео")) { _, which ->
-                when (which) {
-                    0 -> seekTo(0)
-                    1 -> seekTo(durationMs)
-                    2 -> { splitPoints.clear(); splitInfo.text = "Разрезы: 0" }
-                    3 -> Toast.makeText(this, "Длительность: ${clock(durationMs)}", Toast.LENGTH_SHORT).show()
+        val presetsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(0, dp(12), 0, 0)
+        }
+        listOf(0.5f, 1.0f, 1.5f, 2.0f, 4.0f).forEach { sp ->
+            val chip = TextView(this).apply {
+                text = "${sp}x"
+                textSize = 12f
+                setTextColor(colorWhite)
+                background = pillDrawable(colorCard, colorBorder, 8)
+                setPadding(dp(10), dp(6), dp(10), dp(6))
+                setOnClickListener {
+                    chosenSpeed = sp
+                    seekBar.progress = ((sp - 0.25f) / 0.05f).roundToInt().coerceIn(0, 75)
                 }
-            }.show()
+            }
+            presetsRow.addView(chip, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(6) })
+        }
+        box.addView(presetsRow)
+
+        darkDialog()
+            .setTitle("Скорость клипа")
+            .setView(box)
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Применить") { _, _ ->
+                val updated = project.videoClips.toMutableList()
+                updated[idx] = clip.copy(speed = chosenSpeed)
+                commitProjectChange(project.copy(videoClips = updated), seekMs = playheadMs)
+            }
+            .show()
     }
 
-    private fun openProcessing() {
-        val uri = intent.getStringExtra(EXTRA_VIDEO_URI) ?: return
-        startActivity(android.content.Intent(this, MainActivity::class.java)
-            .putExtra(EXTRA_VIDEO_URI, uri)
-            .putExtra(EXTRA_CUT_POINTS, splitPoints.toLongArray()))
-    }
-
-    private fun clock(ms: Long): String {
-        val total = (ms / 1000).coerceAtLeast(0)
-        return String.format(Locale.US, "%02d:%02d", total / 60, total % 60)
-    }
-
-    private fun toolText(value: String, size: Float, primary: Boolean = false, action: () -> Unit) =
-        TextView(this).apply {
-            text = value; textSize = size; gravity = Gravity.CENTER
-            setTextColor(if (primary) Color.BLACK else white)
-            if (primary) background = rounded(accent, 10)
-            setOnClickListener { action() }
+    private fun showVolumeDialog(forAudio: Boolean) {
+        val currentVol: Float
+        val currentMuted: Boolean
+        val idx: Int
+        if (forAudio) {
+            idx = project.audioClips.indexOfFirst { it.id == selection.id }
+            if (idx < 0) return
+            currentVol = project.audioClips[idx].volume
+            currentMuted = project.audioClips[idx].muted
+        } else {
+            idx = project.videoClips.indexOfFirst { it.id == selection.id }
+            if (idx < 0) return
+            currentVol = project.videoClips[idx].volume
+            currentMuted = project.videoClips[idx].muted
         }
 
-    private fun bottomTool(symbol: String, label: String, action: () -> Unit) =
-        TextView(this).apply {
-            text = "$symbol\n$label"; gravity = Gravity.CENTER; textSize = 11f
-            setTextColor(white); setPadding(dp(12), dp(4), dp(12), dp(4))
-            setOnClickListener { action() }
+        var chosenVol = currentVol
+        var chosenMute = currentMuted
+
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(12), dp(20), dp(6))
         }
+        val label = TextView(this).apply {
+            text = if (chosenMute) "Звук выключен (0%)" else "Громкость: ${(chosenVol * 100).roundToInt()}%"
+            textSize = 16f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(colorLime)
+        }
+        box.addView(label)
 
-    private fun trackLabel(value: String) = TextView(this).apply {
-        text = value; gravity = Gravity.CENTER_VERTICAL; textSize = 12f
-        setTextColor(Color.LTGRAY); background = rounded(panel, 8)
-        setPadding(dp(10), 0, dp(10), 0)
+        val seekBar = SeekBar(this).apply {
+            max = 100
+            progress = (chosenVol * 100).roundToInt().coerceIn(0, 100)
+            progressTintList = ColorStateList.valueOf(colorLime)
+            thumbTintList = ColorStateList.valueOf(Color.WHITE)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) {
+                    chosenVol = p / 100f
+                    if (fromUser && p > 0) chosenMute = false
+                    label.text = if (chosenMute) "Звук выключен (0%)" else "Громкость: $p%"
+                }
+                override fun onStartTrackingTouch(s: SeekBar?) = Unit
+                override fun onStopTrackingTouch(s: SeekBar?) = Unit
+            })
+        }
+        box.addView(seekBar, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
+
+        val muteCheck = CheckBox(this).apply {
+            text = "Отключить звук (Mute)"
+            setTextColor(colorWhite)
+            buttonTintList = ColorStateList.valueOf(colorLime)
+            isChecked = chosenMute
+            setOnCheckedChangeListener { _, checked ->
+                chosenMute = checked
+                label.text = if (checked) "Звук выключен (0%)" else "Громкость: ${(chosenVol * 100).roundToInt()}%"
+            }
+        }
+        box.addView(muteCheck, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+
+        darkDialog()
+            .setTitle(if (forAudio) "Громкость аудиодорожки" else "Громкость видеоклипа")
+            .setView(box)
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Применить") { _, _ ->
+                if (forAudio) {
+                    val list = project.audioClips.toMutableList()
+                    list[idx] = list[idx].copy(volume = chosenVol, muted = chosenMute)
+                    commitProjectChange(project.copy(audioClips = list), seekMs = playheadMs)
+                } else {
+                    val list = project.videoClips.toMutableList()
+                    list[idx] = list[idx].copy(volume = chosenVol, muted = chosenMute)
+                    commitProjectChange(project.copy(videoClips = list), seekMs = playheadMs)
+                }
+            }
+            .show()
     }
 
-    private fun rounded(color: Int, radius: Int) = GradientDrawable().apply {
-        setColor(color); cornerRadius = dp(radius).toFloat()
+    private fun deleteSelectedAudio() {
+        val updated = project.audioClips.filterNot { it.id == selection.id }
+        commitProjectChange(project.copy(audioClips = updated), seekMs = playheadMs, keepSelection = false)
     }
-    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
-    override fun onDestroy() {
-        handler.removeCallbacks(ticker)
-        playerView.player = null
-        player?.release()
-        player = null
-        super.onDestroy()
+    private fun addSubtitleAtPlayhead() {
+        showSubtitleEditDialog(existing = null)
     }
-}
+
+    private fun showSubtitleEditDialog(existing: SubtitleBlock?) {
+        val input = EditText(this).apply {
+            setText(existing?.text ?: "")
+            hint = "Введи текст субтитра..."
+            setTextColor(colorWhite)
+            setHintTextColor(colorMuted)
+            minLines = 2
+            maxLines = 4
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+        }
+        darkDialog()
+            .setTitle(if (existing == null) "Новый субтитр" else "Редактировать субтитр")
+            .setView(input)
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Сохранить") { _, _ ->
+                val text = input.text.toString().trim()
+                if (text.isEmpty()) return@setPositiveButton
+                if (existing == null) {
+                    val start = playheadMs
+                    val end = if (project.totalDurationMs > start + 500L) {
+                        min(project.totalDurationMs, start + 2500L)
+                    } else {
+                        start + 2500L
+                    }
+                    val block = SubtitleBlock(text = text, startMs = start, endMs = end)
+                    selection = TimelineSelection(SelectionType.SUBTITLE, block.id)
+                    commitProjectChange(project.copy(subtitleBlocks = project.subtitleBlocks + block), seekMs = playheadMs)
+                    timelineView.setSelection(selection)
+                    rebuildBottomTools()
+                } else {
+                    val updated = project.subtitleBlocks.map {
+                        if (it.id == existing.id) it.copy(text = text) else it
+                    }
+                    commitProjectChange(project.copy(subtitleBlocks = updated), seekMs = playheadMs)
+                }
+            }
+            .show()
+    }
+
+    private fun duplicateSelectedSubtitle() {
+        val sub = project.subtitleBlocks.firstOrNull { it.id == selection.id } ?: return
+        val copy = sub.copy(
+            id = UUID.randomUUID().toString(),
+            startMs = sub.endMs,
+            endMs = sub.endMs + sub.durationMs
+        )
+        selection = TimelineSelection(SelectionType.SUBTITLE, copy.id)
+        commitProjectChange(project.copy(subtitleBlocks = project.subtitleBlocks + copy), seekMs = copy.startMs)
+        timelineView.setSelection(selection)
+        rebuildBottomTools()
+    }
+
+    private fun deleteSelectedSubtitle() {
+        val updated = project.subtitleBlocks.filterNot { it.id == selection.id }
+        commitProjectChange(project.copy(subtitleBlocks = updated), seekMs = playheadMs, keepSelection = false)
+    }
+
+    private fun showAspectRatioDialog() {
+        val presets = AspectRatioPreset.values()
+        val labels = presets.map { it.label }.toTypedArray()
+        darkDialog()
+            .setTitle("Соотношение сторон")
+            .setItems(labels) { _, which ->
+                commitProjectChange(project.copy(aspectRatio = presets[which]), seekMs = playheadMs)
+            }
+            .show()
+    }
+
+    private fun showRenameDialog() {
+        val input = EditText(this).apply {
+            setText(project.title)
+            setTextColor(colorWhite)
+            setSingleLine(true)
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+        }
+        darkDialog()
+            .setTitle("Название проекта")
+            .setView(input)
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Сохранить") { _, _ ->
+                val name = input.text.toString().trim().ifEmpty { "Проект 01" }
+                commitProjectChange(project.copy(title = name), seekMs = playheadMs)
+            }
+            .show()
+    }
+
+    private fun performUndo() {
+        val prev = history.undo(project) ?: return
+        project = prev
+        applyProjectToUiAndPlayer(playheadMs.coerceIn(0L, project.totalDurationMs))
+    }
+
+    private fun performRedo() {
+        val next = history.redo(project) ?: return
+        project = next
+        applyProjectToUiAndPlayer(playheadMs.coerceIn(0L, project.totalDurationMs))
+    }
+
+    private fun openExportFlow() {
+        val primaryUri = project.videoClips.firstOrNull()?.uriString ?: return
+        val cutPoints = project.legacyCutPointsIfSingleSource()
+        startActivity(
+            Intent(this, MainActivity::class.java)
+                .putExtra(EXTRA_VIDEO_URI, primaryUri)
+                .putExtra(EXTRA_CUT_POINTS, cutPoints)
+        )
+    }
+
+    // ---- TimelineView.Listener ----
+
+    override fun onScrubStart() {
+        isScrubbing = true
+        videoPlayer?.pause()
+        audioPlayer?.pause()
+    }
+
+    override fun onScrub(timelineMs: Long) {
+        playheadMs = timelineMs
+        seekVideoPlayerToGlobal(timelineMs)
+        updateTimeUi()
+        updateSubtitlePreview()
+    }
+
+    override fun onScrubEnd(timelineMs: Long) {
+        isScrubbing = false
+        playheadMs = timelineMs
+        seekVideoPlayerToGlobal(timelineMs)
+        updateTimeUi()
+        updateSubtitlePreview()
+    }
+
+    override fun onSelectionChanged(selection: TimelineSelection) {
+        this.selection = selection
+        rebuildBottomTools()
+    }
+
+    override fun onVideoClipTrimPreview(clipId: String, trimStartMs: Long, trimEndMs: Long, previewTimelineMs: Long) {
+        if (pendingTrimSnapshot == null) pendingTrimSnapshot = project
+        val updated = project.videoClips.map {
+            if (it.id == clipId) it.copy(trimStartMs = trimStartMs, trimEndMs = trimEndMs) else it
+        }
+        project = project.copy(videoClips = updated)
+        timelineView.setProject(project, keepSelection = true)
+        updateTimeUi()
+    }
+
+    override fun onVideoClipTrimCommitted(clipId: String, trimStartMs: Long, trimEndMs: Long) {
+        val before = pendingTrimSnapshot ?: project
+        pendingTrimSnapshot = null
+        history.pushSnapshot(before)
+        val updated = project.videoClips.map {
+            if (it.id == clipId) it.copy(trimStartMs = trimStartMs, trimEndMs = trimEndMs) else it
+        }
+        project = project.copy(videoClips = updated)
+        applyProjectToUiAndPlayer(playheadMs.coerceIn(0L, project.totalDurationMs))
+    }
+
+    override fun onSwapVideoClips(fromIndex: Int, toIndex: Int) {
+        if (fromIndex !in project.videoClips.indices || toIndex !in project.videoClips.indices) return
+        val updated = project.videoClips.toMutableList()
+        val moved = updated.removeAt(fromIndex)
+        updated.add(toIndex, moved)
+        commitProjectChange(project.copy(videoClips = updated), seekMs = playheadMs)
+    }
+
+    override fun onAudioClipChanged(clipId: String, timelineStartMs: Long, trimStartMs: Long, trimEndMs: Long, committed: Boolean) {
+        if (!committed && pendingTrimSnapshot == null) pendingTrimSnapshot = project
+        val updated = project.audioClips.map {
+            if (it.id == clipId) it.copy(timelineStartMs = timelineStartMs, trimStartMs = trimStartMs, trimEndMs = trimEndMs) else it
+        }
+        if (committed) {
+            val before = pendingTrimSnapshot ?: project
+            pendingTrimSnapshot = null
+            history.pushSnapshot(before)
+            project = project.copy(audioClips = updated)
+            applyProjectToUiAndPlayer(playheadMs)
+        } else {
+            project = project.copy(audioClips = updated)
+            timelineView.setProject(project, keepSelection = true)
+            updateTimeUi()
+        }
+    }
+
+    override fun onSubtitleChanged(blockId: String, startMs: Long, endMs: Long, committed: Boolean) {
+        if (!committed && pendingTrimSnapshot == null) pendingTrimSnapshot = project
+        val updated = project.subtitleBlocks.map {
+            if (it.id == blockId) it.copy(startMs = startMs, endMs = endMs) else it
+        }
+        if (committed) {
+            val before = pendingTrimSnapshot ?: project
+            pendingTrimSnapshot = null
+            history.pushSnapshot(before)
+            project = project.copy(subtitleBlocks = updated)
+            applyProjectToUiAndPlayer(playheadMs)
+        } else {
+            project = project.copy(subtitleBlocks = updated)
+            timelineView.setProject(project, keepSelection = true)
+            updateSubtitlePreview()
+            updateTimeUi()
+        }
+    }
+
+    override fun onSubtitleDoubleTap(blockId: String) {
+        val block = project.subtitleBlocks.firstOrNull { it.id == blockId } ?: return
+        showSubtitleEditDialog(block)
+    }
+
+    override fun onAddAudioClicked() {
+        addAudioPicker.launch("audio/*")
+    }
+
+    override fun onAddSubtitleClicked() {
+        addSubtitleAtPlayhead()
+    }
+
+    override fun onZoomChanged(zoomScale: Float) {
+        zoomBadge.text = String.format(Locale.US, "%.1fx", zoomScale)
+    }
+
+    // ---- UI Updates ----
+
+    private fun updatePreviewAspectRatio() {
