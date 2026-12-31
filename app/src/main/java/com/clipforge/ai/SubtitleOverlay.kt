@@ -66,7 +66,7 @@ class SubtitleOverlay(
         strokePaint.textSize = textPaint.textSize
         val maxTextWidth = width * 0.88f
         val lines = mutableListOf<String>()
-        for (paragraph in cue.text.split('\\n')) {
+        for (paragraph in cue.text.lines()) {
             var current = ""
             for (word in paragraph.split(Regex("\\s+"))) {
                 val candidate = if (current.isEmpty()) word else "$current $word"
