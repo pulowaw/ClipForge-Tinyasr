@@ -1022,7 +1022,7 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
                 chosenBackgroundEnabled = preset.backgroundEnabled
                 chosenStrokeEnabled = preset.strokeEnabled
                 sizeBar.progress = ((chosenSize - 0.02f) * 1000).toInt().coerceIn(0, 100)
-                sizeLabel.text = "Размер \${(chosenSize * 1000).toInt()}%"
+                sizeLabel.text = "Размер ${(chosenSize * 1000).toInt()}%"
                 refreshPreview()
             }
         }
@@ -1040,7 +1040,7 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
 
         section("Размер текста")
         sizeLabel = TextView(this).apply {
-            text = "Размер \${(chosenSize * 1000).toInt()}%"
+            text = "Размер ${(chosenSize * 1000).toInt()}%"
             textSize = 12f
             setTextColor(colorWhite)
         }
@@ -1053,7 +1053,7 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(seek: SeekBar?, progress: Int, fromUser: Boolean) {
                     chosenSize = 0.02f + progress / 1000f
-                    sizeLabel.text = "Размер \${(chosenSize * 1000).toInt()}%"
+                    sizeLabel.text = "Размер ${(chosenSize * 1000).toInt()}%"
                     refreshPreview()
                 }
                 override fun onStartTrackingTouch(seek: SeekBar?) = Unit
