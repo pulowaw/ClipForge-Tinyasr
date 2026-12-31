@@ -23,7 +23,8 @@ import java.io.File
 import kotlin.coroutines.resume
 
 class MainActivity : ComponentActivity() {
-    private var selectedVideo: Uri? = null\n    private var pendingCutPoints: LongArray? = null
+    private var selectedVideo: Uri? = null
+    private var pendingCutPoints: LongArray? = null
     private var subtitleStyle = SubtitleStyle()
     private var customFontPath: String? = null
     private lateinit var status: TextView
@@ -77,7 +78,8 @@ class MainActivity : ComponentActivity() {
         window.navigationBarColor = bg
         window.decorView.systemUiVisibility = 0
         setContentView(buildScreen())
-        pendingCutPoints = intent.getLongArrayExtra(EditorActivity.EXTRA_CUT_POINTS)\n        intent.getStringExtra(EditorActivity.EXTRA_VIDEO_URI)?.let { incoming ->
+        pendingCutPoints = intent.getLongArrayExtra(EditorActivity.EXTRA_CUT_POINTS)
+        intent.getStringExtra(EditorActivity.EXTRA_VIDEO_URI)?.let { incoming ->
             selectedVideo = Uri.parse(incoming)
             status.text = "Видео выбрано — настрой нарезку и субтитры"
             status.setTextColor(Color.rgb(125, 220, 170))
@@ -318,19 +320,38 @@ class MainActivity : ComponentActivity() {
                     } finally { retriever.release() }
                     val actualSegmentMs = if (partsCount != null) (durationMs + partsCount - 1) / partsCount else seconds * 1000L
 
-                    val videos = VideoSplitter(this@MainActivity).split(
-                        uri, seconds, if (makeSubtitles) transcript else null, style, partsCount
-                    ) { current, total ->
-                        runOnUiThread {
-                            progress.isIndeterminate = false
-                            progress.progress = current * 100 / total
-                            status.text = "Создание фрагментов: $current / $total"
+                    val splitter = VideoSplitter(this@MainActivity)
+                    val cuts = pendingCutPoints?.toList()?.takeIf { it.isNotEmpty() }
+                    val videos = if (cuts != null) {
+                        splitter.splitAtPoints(
+                            uri, cuts, if (makeSubtitles) transcript else null, style
+                        ) { current, total ->
+                            runOnUiThread {
+                                progress.isIndeterminate = false
+                                progress.progress = current * 100 / total
+                                status.text = "Создание фрагментов: $current / $total"
+                            }
+                        }
+                    } else {
+                        splitter.split(
+                            uri, seconds, if (makeSubtitles) transcript else null, style, partsCount
+                        ) { current, total ->
+                            runOnUiThread {
+                                progress.isIndeterminate = false
+                                progress.progress = current * 100 / total
+                                status.text = "Создание фрагментов: $current / $total"
+                            }
                         }
                     }
-                    val srt = if (makeSubtitles) SubtitleWriter().writeForSegments(
-                        transcript, videos, seconds, actualSegmentMs,
-                        if (partsCount != null) durationMs else null, partsCount
-                    ) else emptyList()
+                    val srt = if (makeSubtitles && cuts != null) {
+                        val bounds = (listOf(0L) + cuts + listOf(durationMs)).distinct().sorted()
+                        SubtitleWriter().writeForRanges(transcript, videos, bounds.zipWithNext())
+                    } else if (makeSubtitles) {
+                        SubtitleWriter().writeForSegments(
+                            transcript, videos, seconds, actualSegmentMs,
+                            if (partsCount != null) durationMs else null, partsCount
+                        )
+                    } else emptyList()
                     val published = PublicMediaExporter(this@MainActivity).publish(videos, srt)
                     "Создано видео: ${published.first}\nФайлы субтитров: ${published.second}\nСохранено в Movies/ClipForge"
                 }
