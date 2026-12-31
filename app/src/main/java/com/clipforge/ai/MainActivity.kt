@@ -92,12 +92,67 @@ class MainActivity : ComponentActivity() {
         window.navigationBarColor = bg
         window.decorView.systemUiVisibility = 0
         setContentView(buildScreen())
+        installCrashLogger()
         pendingCutPoints = intent.getLongArrayExtra(EditorActivity.EXTRA_CUT_POINTS)
         intent.getStringExtra(EditorActivity.EXTRA_VIDEO_URI)?.let { incoming ->
             selectedVideo = Uri.parse(incoming)
             status.text = "Видео выбрано — настрой нарезку и субтитры"
             status.setTextColor(Color.rgb(184, 255, 46))
         }
+    }
+
+
+    /**
+     * Captures fatal crashes from any activity/thread so the next app launch can
+     * show the actual stack trace instead of guessing why the editor disappeared.
+     */
+    private fun installCrashLogger() {
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+            runCatching {
+                val writer = java.io.StringWriter()
+                error.printStackTrace(java.io.PrintWriter(writer))
+                File(filesDir, "clipforge-crash.txt").writeText(
+                    "Thread: ${thread.name}\n" +
+                    "Time: ${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date())}\n\n" +
+                    writer.toString()
+                )
+            }
+            previous?.uncaughtException(thread, error)
+        }
+    }
+
+    private fun showPreviousCrashIfAny() {
+        val crashFile = File(filesDir, "clipforge-crash.txt")
+        if (!crashFile.exists()) return
+        val log = runCatching { crashFile.readText() }.getOrNull() ?: return
+        val body = ScrollView(this).apply {
+            addView(TextView(this@MainActivity).apply {
+                text = log
+                textSize = 11f
+                setTextIsSelectable(true)
+                setPadding(dp(12), dp(8), dp(12), dp(8))
+            })
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Предыдущее падение ClipForge")
+            .setMessage("Нашёл запись аварии. Нажми «Поделиться логом» и отправь полученный текст сюда. Это покажет точную причину вылета.")
+            .setView(body)
+            .setPositiveButton("Поделиться логом") { _, _ ->
+                val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(android.content.Intent.EXTRA_SUBJECT, "ClipForge crash log")
+                    putExtra(android.content.Intent.EXTRA_TEXT, log)
+                }
+                startActivity(android.content.Intent.createChooser(send, "Отправить лог"))
+            }
+            .setNeutralButton("Скопировать") { _, _ ->
+                val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("ClipForge crash log", log))
+                Toast.makeText(this, "Лог скопирован", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Закрыть", null)
+            .show()
     }
 
     private fun buildScreen(): View {
@@ -137,6 +192,7 @@ class MainActivity : ComponentActivity() {
             setPadding(0, dp(22), 0, 0)
         }
         root.addView(status)
+        showPreviousCrashIfAny()
         return root
     }
 
