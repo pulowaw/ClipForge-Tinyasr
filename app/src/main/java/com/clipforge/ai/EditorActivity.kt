@@ -25,7 +25,7 @@ import kotlin.math.max
 
 @UnstableApi
 class EditorActivity : ComponentActivity() {
-    companion object { const val EXTRA_VIDEO_URI = "clipforge.video_uri" }
+    companion object { const val EXTRA_VIDEO_URI = "clipforge.video_uri"\n        const val EXTRA_CUT_POINTS = "clipforge.cut_points" }
 
     private val bg = Color.rgb(10, 11, 15)
     private val panel = Color.rgb(25, 27, 34)
