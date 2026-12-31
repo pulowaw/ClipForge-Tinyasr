@@ -891,7 +891,7 @@ class TimelineView @JvmOverloads constructor(
         mainHandler.postDelayed(runnable, 360L)
     }
 
-    private fun cancelLongPress() {
+    override fun cancelLongPress() {
         pendingLongPress?.let { mainHandler.removeCallbacks(it) }
         pendingLongPress = null
     }
