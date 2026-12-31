@@ -80,7 +80,7 @@ class EditorActivity : ComponentActivity() {
             text = "Проект 01"; setTextColor(white); textSize = 16f
             typeface = Typeface.DEFAULT_BOLD
         }, LinearLayout.LayoutParams(0, -2, 1f))
-        top.addView(toolText("1080P ▾", 13f) { showResolution() })
+        top.addView(toolText("Вписать ▾", 13f) { showResolution() })
         top.addView(toolText("Экспорт", 14f, true) { openProcessing() }, LinearLayout.LayoutParams(dp(86), dp(38)))
         root.addView(top)
 
@@ -160,7 +160,7 @@ class EditorActivity : ComponentActivity() {
         muteButton = bottomTool("◖", "Звук") { toggleMute() }
         tools.addView(muteButton)
         tools.addView(bottomTool("T", "Субтитры") { openProcessing() })
-        tools.addView(bottomTool("▣", "Формат") { showResolution() })
+        tools.addView(bottomTool("▣", "Кадр") { showResolution() })
         tools.addView(bottomTool("⋯", "Ещё") { showMoreTools() })
         toolScroll.addView(tools)
         root.addView(toolScroll)
@@ -256,74 +256,14 @@ class EditorActivity : ComponentActivity() {
     }
 
     private fun showResolution() {
-        val options = arrayOf("9:16 — вертикальное видео", "1:1 — квадрат", "16:9 — горизонтальное")
-        android.app.AlertDialog.Builder(this).setTitle("Формат проекта")
+        val options = arrayOf("Вписать целиком", "Заполнить экран (обрезка)", "Растянуть")
+        android.app.AlertDialog.Builder(this).setTitle("Отображение в предпросмотре")
             .setItems(options) { _, which ->
-                val ratio = when (which) { 0 -> 9f / 16f; 1 -> 1f; else -> 16f / 9f }
-                playerView.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                playerView.setAspectRatioFrame(ratio)
-                Toast.makeText(this, options[which], Toast.LENGTH_SHORT).show()
-            }.show()
-    }
-
-    private fun showMoreTools() {
-        android.app.AlertDialog.Builder(this).setTitle("Инструменты")
-            .setItems(arrayOf("В начало", "В конец", "Очистить точки разделения", "Информация о видео")) { _, which ->
-                when (which) {
-                    0 -> seekTo(0)
-                    1 -> seekTo(durationMs)
-                    2 -> { splitPoints.clear(); splitInfo.text = "Разрезы: 0" }
-                    3 -> Toast.makeText(this, "Длительность: ${clock(durationMs)}", Toast.LENGTH_SHORT).show()
+                playerView.resizeMode = when (which) {
+                    1 -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                    2 -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+                    else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
                 }
             }.show()
     }
 
-    private fun openProcessing() {
-        val uri = intent.getStringExtra(EXTRA_VIDEO_URI) ?: return
-        startActivity(android.content.Intent(this, MainActivity::class.java)
-            .putExtra(EXTRA_VIDEO_URI, uri))
-    }
-
-    private fun clock(ms: Long): String {
-        val total = (ms / 1000).coerceAtLeast(0)
-        return String.format(Locale.US, "%02d:%02d", total / 60, total % 60)
-    }
-
-    private fun toolText(value: String, size: Float, primary: Boolean = false, action: () -> Unit) =
-        TextView(this).apply {
-            text = value; textSize = size; gravity = Gravity.CENTER
-            setTextColor(if (primary) Color.BLACK else white)
-            if (primary) background = rounded(accent, 10)
-            setOnClickListener { action() }
-        }
-
-    private fun bottomTool(symbol: String, label: String, action: () -> Unit) =
-        TextView(this).apply {
-            text = "$symbol\n$label"; gravity = Gravity.CENTER; textSize = 11f
-            setTextColor(white); setPadding(dp(12), dp(4), dp(12), dp(4))
-            setOnClickListener { action() }
-        }
-
-    private fun trackLabel(value: String) = TextView(this).apply {
-        text = value; gravity = Gravity.CENTER_VERTICAL; textSize = 12f
-        setTextColor(Color.LTGRAY); background = rounded(panel, 8)
-        setPadding(dp(10), 0, dp(10), 0)
-    }
-
-    private fun rounded(color: Int, radius: Int) = GradientDrawable().apply {
-        setColor(color); cornerRadius = dp(radius).toFloat()
-    }
-    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
-
-    override fun onDestroy() {
-        handler.removeCallbacks(ticker)
-        playerView.player = null
-        player?.release()
-        player = null
-        super.onDestroy()
-    }
-}
-
-private fun PlayerView.setAspectRatioFrame(@Suppress("UNUSED_PARAMETER") ratio: Float) {
-    // The preview remains fitted inside the editor viewport; export ratio is selected in processing.
-}
