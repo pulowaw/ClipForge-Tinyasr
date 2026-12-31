@@ -842,14 +842,52 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
 
     private fun editSelectedSubtitleStyle() {
         val block = project.subtitleBlocks.firstOrNull { it.id == selection.id } ?: return
-        val presets = arrayOf("Классика", "Жирный", "Минимализм", "Кино", "Неон")
-        darkDialog().setTitle("Стиль текста")
-            .setItems(presets) { _, which ->
-                val style = SubtitleStyle.template(presets[which]).copy(
-                    horizontalPosition = block.style.horizontalPosition,
-                    verticalPosition = block.style.verticalPosition
-                )
-                updateSubtitleStyle(block, style)
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(10), dp(20), dp(4))
+        }
+        fun caption(value: String) = TextView(this).apply {
+            text = value; setTextColor(colorWhite); textSize = 13f
+        }
+        val templates = listOf("Свои настройки", "Классика", "Жирный", "Минимализм", "Кино", "Неон")
+        val template = Spinner(this).apply {
+            adapter = ArrayAdapter(this@EditorActivity, android.R.layout.simple_spinner_dropdown_item, templates)
+        }
+        val colorNames = listOf("Белый", "Жёлтый", "Голубой", "Зелёный", "Розовый", "Красный", "Оранжевый", "Фиолетовый")
+        val colors = listOf(Color.WHITE, Color.YELLOW, Color.CYAN, Color.GREEN, Color.MAGENTA,
+            Color.RED, Color.rgb(255, 165, 0), Color.rgb(180, 120, 255))
+        val color = Spinner(this).apply {
+            adapter = ArrayAdapter(this@EditorActivity, android.R.layout.simple_spinner_dropdown_item, colorNames)
+        }
+        val sizeLabel = caption("Размер текста")
+        val size = SeekBar(this).apply {
+            max = 60
+            progress = ((block.style.textSize - 0.025f) * 1000).toInt().coerceIn(0, 60)
+        }
+        val background = CheckBox(this).apply {
+            text = "Подложка"; setTextColor(colorWhite); isChecked = block.style.backgroundEnabled
+        }
+        val stroke = CheckBox(this).apply {
+            text = "Обводка / тень"; setTextColor(colorWhite); isChecked = block.style.strokeEnabled
+        }
+        content.addView(caption("Шаблон")); content.addView(template)
+        content.addView(caption("Цвет текста")); content.addView(color)
+        content.addView(sizeLabel); content.addView(size)
+        content.addView(background); content.addView(stroke)
+        darkDialog().setTitle("Оформление текста").setView(content)
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Применить") { _, _ ->
+                val base = if (template.selectedItemPosition == 0) block.style
+                    else SubtitleStyle.template(templates[template.selectedItemPosition]).copy(
+                        horizontalPosition = block.style.horizontalPosition,
+                        verticalPosition = block.style.verticalPosition
+                    )
+                updateSubtitleStyle(block, base.copy(
+                    textColor = colors[color.selectedItemPosition],
+                    textSize = 0.025f + size.progress / 1000f,
+                    backgroundEnabled = background.isChecked,
+                    strokeEnabled = stroke.isChecked
+                ))
             }.show()
     }
 
