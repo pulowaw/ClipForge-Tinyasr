@@ -79,6 +79,10 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
     private lateinit var playerView: PlayerView
     private lateinit var subtitlePreview: TextView
     private lateinit var subtitleLayer: FrameLayout
+    private var lastOverlaySignature: String = ""
+    private var draggingTextId: String? = null
+    private var dragStartProject: EditorProject? = null
+    private var dragChanged = false
     private lateinit var playBtn: TextView
     private lateinit var timeLabel: TextView
     private lateinit var zoomBadge: TextView
@@ -1242,35 +1246,121 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
     }
 
     private fun updateSubtitlePreview() {
-        if (!::subtitleLayer.isInitialized) return
+        if (!::subtitleLayer.isInitialized || draggingTextId != null) return
+        val active = project.subtitleBlocks
+            .filter { playheadMs >= it.startMs && playheadMs <= it.endMs && it.text.isNotBlank() }
+            .sortedBy { it.id }
+        val signature = active.joinToString("|") { block ->
+            val s = block.style
+            listOf(block.id, block.text, s.fontName, s.textSize, s.textColor, s.backgroundColor,
+                s.backgroundEnabled, s.strokeEnabled, s.strokeColor, s.strokeWidth,
+                s.horizontalPosition, s.verticalPosition, s.animation).joinToString(":")
+        }
+        // Playback ticks every 32 ms. Rebuilding the overlay on every tick made labels
+        // flash and restart their layout/animation, which looked like sideways movement.
+        if (signature == lastOverlaySignature) return
+        lastOverlaySignature = signature
         subtitleLayer.removeAllViews()
-        val active = project.subtitleBlocks.filter { playheadMs >= it.startMs && playheadMs <= it.endMs && it.text.isNotBlank() }.sortedBy { it.style.verticalPosition }
         active.forEach { block ->
             val style = block.style
             val label = TextView(this).apply {
                 text = block.text
                 gravity = Gravity.CENTER
                 setTextColor(style.textColor)
-                textSize = (previewFrame.width * style.textSize).coerceIn(12f, 42f) / resources.displayMetrics.scaledDensity
-                typeface = Typeface.create(style.fontName, if (style.strokeEnabled) Typeface.BOLD else Typeface.NORMAL)
+                textSize = (previewFrame.width * style.textSize).coerceIn(12f, 42f) /
+                    resources.displayMetrics.scaledDensity
+                typeface = Typeface.create(style.fontName, Typeface.BOLD)
                 setPadding(dp(10), dp(5), dp(10), dp(5))
                 background = if (style.backgroundEnabled) pillDrawable(style.backgroundColor, Color.TRANSPARENT, 8) else null
                 if (style.strokeEnabled) setShadowLayer(style.strokeWidth, 0f, 1f, style.strokeColor)
                 maxWidth = (previewFrame.width * 0.9f).toInt().coerceAtLeast(dp(120))
+                elevation = dp(4).toFloat()
             }
             subtitleLayer.addView(label, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.LEFT))
             label.post {
-                val maxLeft = (subtitleLayer.width - label.width).coerceAtLeast(0)
-                label.x = (subtitleLayer.width * style.horizontalPosition - label.width / 2f).toInt().coerceIn(0, maxLeft).toFloat()
-                label.y = (subtitleLayer.height * style.verticalPosition - label.height / 2f).toInt().coerceIn(0, (subtitleLayer.height - label.height).coerceAtLeast(0)).toFloat()
+                if (label.parent !== subtitleLayer) return@post
+                positionOverlayLabel(label, style.horizontalPosition, style.verticalPosition)
                 when (style.animation) {
                     "Появление" -> { label.alpha = 0f; label.animate().alpha(1f).setDuration(220).start() }
                     "Прыжок" -> { label.scaleX = 0.65f; label.scaleY = 0.65f; label.animate().scaleX(1f).scaleY(1f).setDuration(260).start() }
                     "Плавно" -> { label.alpha = 0.35f; label.animate().alpha(1f).setDuration(450).start() }
                 }
             }
+            label.setOnTouchListener { view, event ->
+                val v = view as TextView
+                when (event.actionMasked) {
+                    android.view.MotionEvent.ACTION_DOWN -> {
+                        draggingTextId = block.id
+                        dragStartProject = project
+                        dragChanged = false
+                        dragTouchX = event.rawX
+                        dragTouchY = event.rawY
+                        v.animate().cancel()
+                        v.alpha = 1f
+                        selection = TimelineSelection(SelectionType.SUBTITLE, block.id)
+                        timelineView.setSelection(selection)
+                        rebuildBottomTools()
+                        true
+                    }
+                    android.view.MotionEvent.ACTION_MOVE -> {
+                        if (draggingTextId != block.id) return@setOnTouchListener true
+                        val dx = event.rawX - dragTouchX
+                        val dy = event.rawY - dragTouchY
+                        if (abs(dx) + abs(dy) > dp(1)) dragChanged = true
+                        val maxX = (subtitleLayer.width - v.width).coerceAtLeast(0)
+                        val maxY = (subtitleLayer.height - v.height).coerceAtLeast(0)
+                        v.x = (v.x + dx).coerceIn(0f, maxX.toFloat())
+                        v.y = (v.y + dy).coerceIn(0f, maxY.toFloat())
+                        dragTouchX = event.rawX
+                        dragTouchY = event.rawY
+                        val centerX = (v.x + v.width / 2f) / subtitleLayer.width.coerceAtLeast(1)
+                        val centerY = (v.y + v.height / 2f) / subtitleLayer.height.coerceAtLeast(1)
+                        project = project.copy(subtitleBlocks = project.subtitleBlocks.map { item ->
+                            if (item.id == block.id) item.copy(style = item.style.copy(
+                                horizontalPosition = centerX.coerceIn(0.02f, 0.98f),
+                                verticalPosition = centerY.coerceIn(0.02f, 0.98f)
+                            )) else item
+                        })
+                        true
+                    }
+                    android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                        if (draggingTextId == block.id) {
+                            if (dragChanged) {
+                                dragStartProject?.let { history.pushSnapshot(it) }
+                                lastOverlaySignature = activeOverlaySignature()
+                                updateUndoRedoUi()
+                            }
+                            draggingTextId = null
+                            dragStartProject = null
+                            dragChanged = false
+                        }
+                        true
+                    }
+                    else -> true
+                }
+            }
         }
         if (::subtitlePreview.isInitialized) subtitlePreview.visibility = View.GONE
+    }
+
+    private var dragTouchX = 0f
+    private var dragTouchY = 0f
+
+    private fun activeOverlaySignature(): String = project.subtitleBlocks
+        .filter { playheadMs >= it.startMs && playheadMs <= it.endMs && it.text.isNotBlank() }
+        .sortedBy { it.id }
+        .joinToString("|") { block ->
+            val s = block.style
+            listOf(block.id, block.text, s.fontName, s.textSize, s.textColor, s.backgroundColor,
+                s.backgroundEnabled, s.strokeEnabled, s.strokeColor, s.strokeWidth,
+                s.horizontalPosition, s.verticalPosition, s.animation).joinToString(":")
+        }
+
+    private fun positionOverlayLabel(label: TextView, horizontal: Float, vertical: Float) {
+        val maxLeft = (subtitleLayer.width - label.width).coerceAtLeast(0)
+        val maxTop = (subtitleLayer.height - label.height).coerceAtLeast(0)
+        label.x = (subtitleLayer.width * horizontal - label.width / 2f).coerceIn(0f, maxLeft.toFloat())
+        label.y = (subtitleLayer.height * vertical - label.height / 2f).coerceIn(0f, maxTop.toFloat())
     }
 
     private fun updateUndoRedoUi() {
