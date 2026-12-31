@@ -90,9 +90,15 @@ class SubtitleOverlay(
         val paddingX = width * 0.035f
         val paddingY = width * 0.018f
         val boxHeight = visibleLines.size * lineHeight + paddingY * 2
+        val centerX = width * style.horizontalPosition.coerceIn(0.08f, 0.92f)
         val centerY = height * style.verticalPosition.coerceIn(0.12f, 0.94f)
-        val box = RectF(width * 0.04f, centerY - boxHeight / 2,
-            width * 0.96f, centerY + boxHeight / 2)
+        val boxWidth = minOf(maxTextWidth + paddingX * 2, width * 0.94f)
+        val box = RectF(
+            (centerX - boxWidth / 2).coerceAtLeast(width * 0.02f),
+            centerY - boxHeight / 2,
+            (centerX + boxWidth / 2).coerceAtMost(width * 0.98f),
+            centerY + boxHeight / 2
+        )
 
         if (style.backgroundEnabled) {
             background.color = style.backgroundColor
@@ -102,8 +108,8 @@ class SubtitleOverlay(
         var y = centerY - (visibleLines.size - 1) * lineHeight / 2 -
             (textPaint.ascent() + textPaint.descent()) / 2
         for (line in visibleLines) {
-            if (style.strokeEnabled) canvas.drawText(line, width / 2f, y, strokePaint)
-            canvas.drawText(line, width / 2f, y, textPaint)
+            if (style.strokeEnabled) canvas.drawText(line, centerX, y, strokePaint)
+            canvas.drawText(line, centerX, y, textPaint)
             y += lineHeight
         }
         return bitmap
