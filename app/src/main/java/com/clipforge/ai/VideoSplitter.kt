@@ -28,6 +28,7 @@ class VideoSplitter(private val context: Context) {
         uri: Uri,
         segmentSeconds: Int,
         subtitlesJson: String? = null,
+        subtitleStyle: SubtitleStyle = SubtitleStyle(),
         onProgress: (Int, Int) -> Unit = { _, _ -> }
     ): List<File> = withContext(Dispatchers.IO) {
 
@@ -77,7 +78,8 @@ class VideoSplitter(private val context: Context) {
                 startMs,
                 endMs,
                 output,
-                subtitlesJson
+                subtitlesJson,
+                subtitleStyle
             )
             check(output.isFile && output.length() > 0L) {
                 "Экспорт фрагмента ${index + 1} завершился без корректного файла"
@@ -95,7 +97,8 @@ class VideoSplitter(private val context: Context) {
         startMs: Long,
         endMs: Long,
         output: File,
-        subtitlesJson: String?
+        subtitlesJson: String?,
+        subtitleStyle: SubtitleStyle
     ) = withContext(Dispatchers.Main) {
 
         suspendCancellableCoroutine<Unit> { continuation ->
@@ -123,7 +126,8 @@ class VideoSplitter(private val context: Context) {
                 val overlay = SubtitleOverlay.fromJson(
                     subtitlesJson,
                     startMs,
-                    endMs
+                    endMs,
+                    subtitleStyle
                 )
                 effects.add(OverlayEffect(listOf(overlay)))
             }
