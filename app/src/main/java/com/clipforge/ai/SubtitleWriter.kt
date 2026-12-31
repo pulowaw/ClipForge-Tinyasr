@@ -9,11 +9,12 @@ class SubtitleWriter {
     fun writeForSegments(
         json: String,
         videos: List<File>,
-        segmentSeconds: Int
+        segmentSeconds: Int,
+        segmentDurationMs: Long? = null
     ): List<File> {
         val subtitles = JSONArray(json)
         val result = mutableListOf<File>()
-        val segmentMs = segmentSeconds * 1000L
+        val segmentMs = segmentDurationMs ?: segmentSeconds * 1000L
 
         for ((index, video) in videos.withIndex()) {
             val clipStart = index * segmentMs
