@@ -74,7 +74,7 @@ class TimelineView @JvmOverloads constructor(
     private val subTop = audioTop + audioHeight + trackGap
     private val subtitleLaneHeight = dp(34f)
     private val subtitleLaneGap = dp(3f)
-    private val subHeight = subtitleLaneHeight * 3f + subtitleLaneGap * 2f
+    private val subHeight = subtitleLaneHeight * 4f + subtitleLaneGap * 3f
     private val handleWidth = dp(14f)
     private val handleHitSlop = dp(22f)
     private val cornerRadius = dp(7f)
@@ -419,13 +419,13 @@ class TimelineView @JvmOverloads constructor(
     }
 
     private fun subtitleLane(block: SubtitleBlock): Int {
-        val laneEnds = LongArray(3) { -1L }
+        val laneEnds = LongArray(4) { -1L }
         val ordered = project.subtitleBlocks.sortedBy { it.startMs }
         for (item in ordered) {
             var lane = laneEnds.indexOfFirst { it <= item.startMs }
-            if (lane < 0) lane = 2
-            if (item.id == block.id) return lane
+            if (lane < 0) lane = 3
             laneEnds[lane] = item.endMs
+            if (item.id == block.id) return lane
         }
         return 0
     }
