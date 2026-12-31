@@ -6,6 +6,8 @@
         android:theme="@android:style/Theme.Material.Light.NoActionBar"
         android:supportsRtl="true">
 
+        <activity android:name=".EditorActivity" android:exported="false" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true">
