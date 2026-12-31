@@ -23,21 +23,21 @@ class SubtitleOverlay(
     private var height = 1280
 
     private val background = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = style.backgroundColor
+        color = this@SubtitleOverlay.style.backgroundColor
     }
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = style.textColor
+        color = this@SubtitleOverlay.style.textColor
         textAlign = Paint.Align.CENTER
         typeface = loadTypeface()
-        style = Paint.Style.FILL
+        this.style = Paint.Style.FILL
     }
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = style.strokeColor
+        color = this@SubtitleOverlay.style.strokeColor
         textAlign = Paint.Align.CENTER
         typeface = loadTypeface()
         this.style = Paint.Style.STROKE
         strokeJoin = Paint.Join.ROUND
-        strokeWidth = style.strokeWidth
+        strokeWidth = this@SubtitleOverlay.style.strokeWidth
     }
 
     private fun loadTypeface(): Typeface {
