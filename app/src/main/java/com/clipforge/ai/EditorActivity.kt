@@ -846,51 +846,198 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
 
     private fun editSelectedSubtitleStyle() {
         val block = project.subtitleBlocks.firstOrNull { it.id == selection.id } ?: return
-        val content = LinearLayout(this).apply {
+        val colors = listOf(
+            Color.WHITE, Color.YELLOW, Color.CYAN, Color.GREEN, Color.MAGENTA,
+            Color.RED, Color.rgb(255, 165, 0), Color.rgb(180, 120, 255),
+            Color.rgb(20, 20, 24), Color.rgb(184, 255, 46)
+        )
+        val colorNames = listOf("Белый", "Жёлтый", "Голубой", "Зелёный", "Розовый",
+            "Красный", "Оранжевый", "Фиолетовый", "Чёрный", "Лайм")
+        var chosenColor = block.style.textColor
+        var chosenBackground = block.style.backgroundColor
+        var chosenFont = block.style.fontName
+        var chosenAnimation = block.style.animation
+        var chosenBackgroundEnabled = block.style.backgroundEnabled
+        var chosenStrokeEnabled = block.style.strokeEnabled
+        var chosenBold = block.style.fontName.contains("black") || block.style.fontName.contains("bold")
+        var chosenSize = block.style.textSize
+
+        val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(10), dp(20), dp(4))
+            setPadding(dp(18), dp(12), dp(18), dp(12))
+            setBackgroundColor(colorSurface)
         }
-        fun caption(value: String) = TextView(this).apply {
-            text = value; setTextColor(colorWhite); textSize = 13f
+        val preview = TextView(this).apply {
+            text = block.text.ifBlank { "Пример текста" }
+            gravity = Gravity.CENTER
+            textSize = 23f
+            setTextColor(chosenColor)
+            typeface = Typeface.create(chosenFont, Typeface.BOLD)
+            setPadding(dp(14), dp(18), dp(14), dp(18))
+            background = pillDrawable(chosenBackground, colorBorder, 12)
         }
-        val templates = listOf("Свои настройки", "Классика", "Жирный", "Минимализм", "Кино", "Неон")
-        val template = Spinner(this).apply {
-            adapter = ArrayAdapter(this@EditorActivity, android.R.layout.simple_spinner_dropdown_item, templates)
+        panel.addView(preview, LinearLayout.LayoutParams(-1, dp(84)).apply { bottomMargin = dp(14) })
+
+        fun section(name: String) {
+            panel.addView(TextView(this).apply {
+                text = name.uppercase(Locale.getDefault())
+                textSize = 11f
+                letterSpacing = 0.08f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(colorMuted)
+                setPadding(0, dp(10), 0, dp(7))
+            })
         }
-        val colorNames = listOf("Белый", "Жёлтый", "Голубой", "Зелёный", "Розовый", "Красный", "Оранжевый", "Фиолетовый")
-        val colors = listOf(Color.WHITE, Color.YELLOW, Color.CYAN, Color.GREEN, Color.MAGENTA,
-            Color.RED, Color.rgb(255, 165, 0), Color.rgb(180, 120, 255))
-        val color = Spinner(this).apply {
-            adapter = ArrayAdapter(this@EditorActivity, android.R.layout.simple_spinner_dropdown_item, colorNames)
+        fun chipRow(labels: List<String>, selected: Int, onPick: (Int) -> Unit) {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            labels.forEachIndexed { index, label ->
+                val chip = TextView(this).apply {
+                    text = label
+                    gravity = Gravity.CENTER
+                    textSize = 12f
+                    setTextColor(if (index == selected) Color.BLACK else colorWhite)
+                    background = pillDrawable(if (index == selected) colorLime else colorCard,
+                        if (index == selected) colorLime else colorBorder, 9)
+                    setPadding(dp(11), dp(9), dp(11), dp(9))
+                    setOnClickListener { onPick(index) }
+                }
+                row.addView(chip, LinearLayout.LayoutParams(-2, dp(38)).apply { marginEnd = dp(6) })
+            }
+            panel.addView(HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(row)
+            })
         }
-        val sizeLabel = caption("Размер текста")
-        val size = SeekBar(this).apply {
-            max = 60
-            progress = ((block.style.textSize - 0.025f) * 1000).toInt().coerceIn(0, 60)
+
+        section("Шаблоны")
+        val presets = listOf("Свои", "Классика", "Жирный", "Минимализм", "Кино", "Неон")
+        chipRow(presets, 0) { index ->
+            if (index > 0) {
+                val preset = SubtitleStyle.template(presets[index])
+                chosenColor = preset.textColor
+                chosenFont = preset.fontName
+                chosenSize = preset.textSize
+                chosenBackground = preset.backgroundColor
+                chosenBackgroundEnabled = preset.backgroundEnabled
+                chosenStrokeEnabled = preset.strokeEnabled
+                chosenBold = preset.fontName.contains("black") || preset.fontName.contains("bold")
+                preview.setTextColor(chosenColor)
+                preview.textSize = (chosenSize * 520f).coerceIn(17f, 34f)
+                preview.typeface = Typeface.create(chosenFont, if (chosenBold) Typeface.BOLD else Typeface.NORMAL)
+                preview.background = pillDrawable(chosenBackground, colorBorder, 12)
+            }
         }
-        val background = CheckBox(this).apply {
-            text = "Подложка"; setTextColor(colorWhite); isChecked = block.style.backgroundEnabled
+
+        section("Цвет текста")
+        val swatches = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        colors.forEachIndexed { index, colorValue ->
+            val swatch = TextView(this).apply {
+                text = if (colorValue == chosenColor) "✓" else ""
+                gravity = Gravity.CENTER
+                setTextColor(if (colorValue == Color.WHITE || colorValue == Color.YELLOW) Color.BLACK else Color.WHITE)
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(colorValue)
+                    setStroke(dp(2), if (colorValue == chosenColor) colorLime else colorBorder)
+                }
+                setOnClickListener {
+                    chosenColor = colorValue
+                    for (i in 0 until swatches.childCount) (swatches.getChildAt(i) as TextView).text = if (i == index) "✓" else ""
+                    preview.setTextColor(chosenColor)
+                }
+            }
+            swatches.addView(swatch, LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginEnd = dp(7) })
         }
-        val stroke = CheckBox(this).apply {
-            text = "Обводка / тень"; setTextColor(colorWhite); isChecked = block.style.strokeEnabled
+        panel.addView(HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(swatches)
+        })
+
+        section("Шрифт")
+        val fonts = listOf("sans-serif", "sans-serif-medium", "sans-serif-black", "serif", "casual", "monospace")
+        chipRow(listOf("Обычный", "Средний", "Жирный", "С засечками", "Рукописный", "Моно"), fonts.indexOf(chosenFont).coerceAtLeast(0)) { index ->
+            chosenFont = fonts[index]
+            chosenBold = index == 2 || index == 1
+            preview.typeface = Typeface.create(chosenFont, if (chosenBold) Typeface.BOLD else Typeface.NORMAL)
         }
-        content.addView(caption("Шаблон")); content.addView(template)
-        content.addView(caption("Цвет текста")); content.addView(color)
-        content.addView(sizeLabel); content.addView(size)
-        content.addView(background); content.addView(stroke)
-        darkDialog().setTitle("Оформление текста").setView(content)
+
+        section("Размер")
+        val sizeLabel = TextView(this).apply {
+            text = "Размер: ${(chosenSize * 1000).toInt()}"
+            setTextColor(colorWhite)
+        }
+        panel.addView(sizeLabel)
+        val sizeBar = SeekBar(this).apply {
+            max = 45
+            progress = ((chosenSize - 0.025f) * 1000).toInt().coerceIn(0, 45)
+            progressTintList = ColorStateList.valueOf(colorLime)
+            thumbTintList = ColorStateList.valueOf(Color.WHITE)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seek: SeekBar?, progress: Int, fromUser: Boolean) {
+                    chosenSize = 0.025f + progress / 1000f
+                    sizeLabel.text = "Размер: ${(chosenSize * 1000).toInt()}"
+                    preview.textSize = (chosenSize * 520f).coerceIn(15f, 36f)
+                }
+                override fun onStartTrackingTouch(seek: SeekBar?) = Unit
+                override fun onStopTrackingTouch(seek: SeekBar?) = Unit
+            })
+        }
+        panel.addView(sizeBar)
+
+        section("Фон и контур")
+        val backgroundToggle = CheckBox(this).apply {
+            text = "Подложка"; setTextColor(colorWhite); isChecked = chosenBackgroundEnabled
+            buttonTintList = ColorStateList.valueOf(colorLime)
+            setOnCheckedChangeListener { _, checked ->
+                chosenBackgroundEnabled = checked
+                preview.background = if (checked) pillDrawable(chosenBackground, colorBorder, 12) else null
+            }
+        }
+        val strokeToggle = CheckBox(this).apply {
+            text = "Обводка / тень"; setTextColor(colorWhite); isChecked = chosenStrokeEnabled
+            buttonTintList = ColorStateList.valueOf(colorLime)
+            setOnCheckedChangeListener { _, checked -> chosenStrokeEnabled = checked }
+        }
+        panel.addView(backgroundToggle)
+        panel.addView(strokeToggle)
+        val bgRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        listOf(Color.BLACK, Color.rgb(30, 34, 48), Color.rgb(184, 255, 46), Color.rgb(20, 100, 160)).forEach { bgColor ->
+            val swatch = View(this).apply {
+                background = GradientDrawable().apply { setColor(bgColor); cornerRadius = dp(8).toFloat(); setStroke(dp(1), colorBorder) }
+                setOnClickListener {
+                    chosenBackground = bgColor
+                    preview.background = if (chosenBackgroundEnabled) pillDrawable(chosenBackground, colorBorder, 12) else null
+                }
+            }
+            bgRow.addView(swatch, LinearLayout.LayoutParams(dp(42), dp(30)).apply { marginEnd = dp(8) })
+        }
+        panel.addView(bgRow)
+
+        section("Анимация")
+        val animations = listOf("Нет", "Появление", "Прыжок", "Плавно")
+        chipRow(animations, animations.indexOf(chosenAnimation).coerceAtLeast(0)) { index ->
+            chosenAnimation = animations[index]
+            preview.animate().cancel()
+            preview.alpha = if (chosenAnimation == "Плавно") 0.55f else 1f
+            preview.scaleX = if (chosenAnimation == "Прыжок") 0.9f else 1f
+            preview.scaleY = preview.scaleX
+        }
+
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            addView(panel)
+        }
+        darkDialog().setTitle("Дизайн текста").setView(scroll)
             .setNegativeButton("Отмена", null)
             .setPositiveButton("Применить") { _, _ ->
-                val base = if (template.selectedItemPosition == 0) block.style
-                    else SubtitleStyle.template(templates[template.selectedItemPosition]).copy(
-                        horizontalPosition = block.style.horizontalPosition,
-                        verticalPosition = block.style.verticalPosition
-                    )
-                updateSubtitleStyle(block, base.copy(
-                    textColor = colors[color.selectedItemPosition],
-                    textSize = 0.025f + size.progress / 1000f,
-                    backgroundEnabled = background.isChecked,
-                    strokeEnabled = stroke.isChecked
+                updateSubtitleStyle(block, block.style.copy(
+                    fontName = chosenFont,
+                    textColor = chosenColor,
+                    textSize = chosenSize,
+                    backgroundColor = chosenBackground,
+                    backgroundEnabled = chosenBackgroundEnabled,
+                    strokeEnabled = chosenStrokeEnabled,
+                    animation = chosenAnimation
                 ))
             }.show()
     }
