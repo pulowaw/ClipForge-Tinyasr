@@ -29,6 +29,7 @@ class VideoSplitter(private val context: Context) {
         segmentSeconds: Int,
         subtitlesJson: String? = null,
         subtitleStyle: SubtitleStyle = SubtitleStyle(),
+        partsCount: Int? = null,
         onProgress: (Int, Int) -> Unit = { _, _ -> }
     ): List<File> = withContext(Dispatchers.IO) {
 
@@ -50,8 +51,14 @@ class VideoSplitter(private val context: Context) {
 
         require(durationMs > 0) { "Видео пустое" }
 
-        val segmentMs = segmentSeconds * 1000L
-        val count = ((durationMs + segmentMs - 1) / segmentMs).toInt()
+        require(partsCount == null || partsCount in 1..500) {
+            "Количество частей должно быть от 1 до 500"
+        }
+        val count = partsCount ?: ((durationMs + segmentSeconds * 1000L - 1) /
+            (segmentSeconds * 1000L)).toInt()
+        val segmentMs = if (partsCount != null) {
+            (durationMs + partsCount - 1) / partsCount
+        } else segmentSeconds * 1000L
 
         val outputDir = File(
             context.getExternalFilesDir("Movies") ?: context.filesDir,
