@@ -62,6 +62,7 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
     private var selection = TimelineSelection()
     private var playheadMs = 0L
     private var isScrubbing = false
+    private var resumeAfterScrub = false
     private var pendingTrimSnapshot: EditorProject? = null
 
     private var videoPlayer: ExoPlayer? = null
@@ -341,12 +342,35 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_ENDED) {
-                    playheadMs = project.totalDurationMs
-                    timelineView.setPlayheadMs(playheadMs)
-                    updateTimeUi()
-                    audioPlayer?.pause()
+                when (playbackState) {
+                    Player.STATE_READY -> {
+                        if (vp.playWhenReady) {
+                            playBtn.text = "Ⅱ"
+                            syncAudioPlayback(playheadMs, shouldPlay = vp.isPlaying)
+                        } else {
+                            playBtn.text = "▶"
+                        }
+                    }
+                    Player.STATE_BUFFERING -> {
+                        // Keep the play intent visible while the decoder buffers.
+                        playBtn.text = if (vp.playWhenReady) "…" else "▶"
+                    }
+                    Player.STATE_ENDED -> {
+                        playheadMs = project.totalDurationMs
+                        timelineView.setPlayheadMs(playheadMs)
+                        updateTimeUi()
+                        updateSubtitlePreview()
+                        audioPlayer?.pause()
+                        playBtn.text = "▶"
+                    }
                 }
+            }
+
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                audioPlayer?.pause()
+                playBtn.text = "▶"
+                Toast.makeText(this@EditorActivity,
+                    "Ошибка воспроизведения: ${error.errorCodeName}", Toast.LENGTH_LONG).show()
             }
         })
 
@@ -1254,6 +1278,7 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
 
     override fun onScrubStart() {
         isScrubbing = true
+        resumeAfterScrub = videoPlayer?.isPlaying == true
         videoPlayer?.pause()
         audioPlayer?.pause()
     }
@@ -1267,10 +1292,15 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
 
     override fun onScrubEnd(timelineMs: Long) {
         isScrubbing = false
-        playheadMs = timelineMs
-        seekVideoPlayerToGlobal(timelineMs)
+        playheadMs = timelineMs.coerceIn(0L, project.totalDurationMs)
+        seekVideoPlayerToGlobal(playheadMs)
         updateTimeUi()
         updateSubtitlePreview()
+        if (resumeAfterScrub && playheadMs < project.totalDurationMs) {
+            videoPlayer?.play()
+            syncAudioPlayback(playheadMs, shouldPlay = true)
+        }
+        resumeAfterScrub = false
     }
 
     override fun onSelectionChanged(selection: TimelineSelection) {
