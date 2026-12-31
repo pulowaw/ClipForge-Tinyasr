@@ -100,6 +100,44 @@ class VideoSplitter(private val context: Context) {
         files
     }
 
+
+    suspend fun splitAtPoints(
+        uri: Uri,
+        cutPointsMs: List<Long>,
+        subtitlesJson: String? = null,
+        subtitleStyle: SubtitleStyle = SubtitleStyle(),
+        onProgress: (Int, Int) -> Unit = { _, _ -> }
+    ): List<File> = withContext(Dispatchers.IO) {
+        val retriever = MediaMetadataRetriever()
+        val durationMs = try {
+            retriever.setDataSource(context, uri)
+            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
+                ?: error("Не удалось определить длительность видео")
+        } finally {
+            retriever.release()
+        }
+        require(durationMs > 0) { "Видео пустое" }
+        val points = cutPointsMs.filter { it > 0 && it < durationMs }.distinct().sorted()
+        val boundaries = listOf(0L) + points + listOf(durationMs)
+        val outputDir = File(context.getExternalFilesDir("Movies") ?: context.filesDir, "ClipForge")
+        check(outputDir.mkdirs() || outputDir.isDirectory) { "Не удалось создать папку для видео" }
+        val batch = System.currentTimeMillis()
+        val files = mutableListOf<File>()
+        val total = boundaries.size - 1
+        for (index in 0 until total) {
+            val startMs = boundaries[index]
+            val endMs = boundaries[index + 1]
+            val output = File(outputDir, "clip_${batch}_${(index + 1).toString().padStart(3, '0')}.mp4")
+            exportSegment(uri, startMs, endMs, output, subtitlesJson, subtitleStyle)
+            check(output.isFile && output.length() > 0L) {
+                "Экспорт фрагмента ${index + 1} завершился без корректного файла"
+            }
+            files.add(output)
+            onProgress(index + 1, total)
+        }
+        files
+    }
+
     private suspend fun exportSegment(
         uri: Uri,
         startMs: Long,
