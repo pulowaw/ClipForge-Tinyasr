@@ -3,7 +3,7 @@ package com.clipforge.ai
 import android.content.Context
 import java.io.File
 
-class NativeAsr(context: Context) {
+class NativeAsr(private val context: Context) {
 
     companion object {
         init {
