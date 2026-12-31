@@ -225,7 +225,7 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
             clipToOutline = true
         }
         playerTextureView = TextureView(this).apply {
-            setBackgroundColor(Color.BLACK)
+            // TextureView renders its own Surface; Android throws if a background drawable is set.
             isOpaque = true
             setOnClickListener { togglePlayback() }
         }
