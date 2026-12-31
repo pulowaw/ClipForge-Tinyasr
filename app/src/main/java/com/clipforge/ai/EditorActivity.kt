@@ -78,6 +78,7 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
     private lateinit var previewFrame: FrameLayout
     private lateinit var playerView: PlayerView
     private lateinit var subtitlePreview: TextView
+    private lateinit var subtitleLayer: FrameLayout
     private lateinit var playBtn: TextView
     private lateinit var timeLabel: TextView
     private lateinit var zoomBadge: TextView
@@ -201,6 +202,8 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
             setOnClickListener { togglePlayback() }
         }
         previewFrame.addView(playerView, FrameLayout.LayoutParams(-1, -1))
+        subtitleLayer = FrameLayout(this)
+        previewFrame.addView(subtitleLayer, FrameLayout.LayoutParams(-1, -1))
 
         subtitlePreview = TextView(this).apply {
             visibility = View.GONE
@@ -1197,10 +1200,35 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
     }
 
     private fun updateSubtitlePreview() {
-        if (!::subtitlePreview.isInitialized) return
-        val block = project.subtitleBlocks.firstOrNull { playheadMs >= it.startMs && playheadMs <= it.endMs }
-        subtitlePreview.text = block?.text.orEmpty()
-        subtitlePreview.visibility = if (block == null || block.text.isBlank()) View.GONE else View.VISIBLE
+        if (!::subtitleLayer.isInitialized) return
+        subtitleLayer.removeAllViews()
+        val active = project.subtitleBlocks.filter { playheadMs >= it.startMs && playheadMs <= it.endMs && it.text.isNotBlank() }.sortedBy { it.style.verticalPosition }
+        active.forEach { block ->
+            val style = block.style
+            val label = TextView(this).apply {
+                text = block.text
+                gravity = Gravity.CENTER
+                setTextColor(style.textColor)
+                textSize = (previewFrame.width * style.textSize).coerceIn(12f, 42f) / resources.displayMetrics.scaledDensity
+                typeface = Typeface.create(style.fontName, if (style.strokeEnabled) Typeface.BOLD else Typeface.NORMAL)
+                setPadding(dp(10), dp(5), dp(10), dp(5))
+                background = if (style.backgroundEnabled) pillDrawable(style.backgroundColor, Color.TRANSPARENT, 8) else null
+                if (style.strokeEnabled) setShadowLayer(style.strokeWidth, 0f, 1f, style.strokeColor)
+                maxWidth = (previewFrame.width * 0.9f).toInt().coerceAtLeast(dp(120))
+            }
+            subtitleLayer.addView(label, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.LEFT))
+            label.post {
+                val maxLeft = (subtitleLayer.width - label.width).coerceAtLeast(0)
+                label.x = (subtitleLayer.width * style.horizontalPosition - label.width / 2f).toInt().coerceIn(0, maxLeft).toFloat()
+                label.y = (subtitleLayer.height * style.verticalPosition - label.height / 2f).toInt().coerceIn(0, (subtitleLayer.height - label.height).coerceAtLeast(0)).toFloat()
+                when (style.animation) {
+                    "Появление" -> { label.alpha = 0f; label.animate().alpha(1f).setDuration(220).start() }
+                    "Прыжок" -> { label.scaleX = 0.65f; label.scaleY = 0.65f; label.animate().scaleX(1f).scaleY(1f).setDuration(260).start() }
+                    "Плавно" -> { label.alpha = 0.35f; label.animate().alpha(1f).setDuration(450).start() }
+                }
+            }
+        }
+        if (::subtitlePreview.isInitialized) subtitlePreview.visibility = View.GONE
     }
 
     private fun updateUndoRedoUi() {
