@@ -105,21 +105,29 @@ internal class OutlinedTextView(context: Context) : TextView(context) {
     override fun onDraw(canvas: Canvas) {
         if (outlineWidthPx > 0f) {
             val originalStyle = paint.style
-            val originalColor = currentTextColor
             val originalWidth = paint.strokeWidth
             val originalJoin = paint.strokeJoin
-            paint.style = Paint.Style.STROKE
-            paint.color = outlineColor
-            paint.strokeWidth = outlineWidthPx
-            paint.strokeJoin = Paint.Join.ROUND
-            super.onDraw(canvas)
-            paint.style = Paint.Style.FILL
-            paint.color = originalColor
-            super.onDraw(canvas)
-            paint.style = originalStyle
-            paint.color = originalColor
-            paint.strokeWidth = originalWidth
-            paint.strokeJoin = originalJoin
+            val originalColor = currentTextColor
+            val originalHinting = paint.hinting
+            try {
+                // TextView resets its internal TextPaint from currentTextColor during onDraw.
+                // Change the TextView color state as well as Paint.Style so the outline is real.
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = outlineWidthPx.coerceAtLeast(1f)
+                paint.strokeJoin = Paint.Join.ROUND
+                setTextColor(outlineColor)
+                super.onDraw(canvas)
+
+                paint.style = Paint.Style.FILL
+                setTextColor(originalColor)
+                super.onDraw(canvas)
+            } finally {
+                setTextColor(originalColor)
+                paint.style = originalStyle
+                paint.strokeWidth = originalWidth
+                paint.strokeJoin = originalJoin
+                paint.hinting = originalHinting
+            }
         } else {
             super.onDraw(canvas)
         }
