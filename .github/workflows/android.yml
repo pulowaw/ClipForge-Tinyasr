@@ -42,7 +42,8 @@ jobs:
           make -C /tmp/quickjs-src -j2 qjs \
             CC="$TOOLCHAIN/aarch64-linux-android26-clang" \
             AR="$TOOLCHAIN/llvm-ar" \
-            STRIP="$TOOLCHAIN/llvm-strip"
+            STRIP="$TOOLCHAIN/llvm-strip" \
+            LDFLAGS="-lm -ldl"
           mkdir -p app/src/main/assets
           cp /tmp/quickjs-src/qjs app/src/main/assets/qjs
           chmod 755 app/src/main/assets/qjs
