@@ -130,7 +130,8 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
         if (uri != null && targetId != null) {
             runCatching {
                 val extension = if (contentResolver.getType(uri)?.contains("opentype") == true) ".otf" else ".ttf"
-                val target = java.io.File(cacheDir, "clipforge-editor-font-${System.currentTimeMillis()}$extension")
+                val fontDir = java.io.File(filesDir, "fonts").apply { mkdirs() }
+                val target = java.io.File(fontDir, "clipforge-font-${System.currentTimeMillis()}$extension")
                 contentResolver.openInputStream(uri).use { input ->
                     requireNotNull(input) { "Не удалось открыть файл шрифта" }.use { source ->
                         target.outputStream().use { output -> source.copyTo(output) }
