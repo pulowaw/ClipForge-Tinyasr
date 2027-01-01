@@ -413,37 +413,35 @@ class MainActivity : ComponentActivity() {
      * from the official yt-dlp/ejs GitHub repository by yt-dlp.
      */
     private fun installYoutubeJsRuntime(): File {
-        val runtime = File(filesDir, "clipforge-bin/qjs")
-        if (!runtime.isFile || runtime.length() == 0L) {
-            runtime.parentFile?.mkdirs()
-            assets.open("qjs").use { input ->
-                runtime.outputStream().use { output -> input.copyTo(output) }
-            }
+        // Android extracts files packaged under jniLibs into nativeLibraryDir.
+        // Execute QuickJS there instead of copying an ELF executable into filesDir.
+        val runtime = File(applicationInfo.nativeLibraryDir, "libqjs.so")
+        check(runtime.isFile && runtime.length() > 0L) {
+            "Файл QuickJS не найден в nativeLibraryDir: ${runtime.absolutePath}"
         }
-        check(runtime.setExecutable(true, true) || runtime.canExecute()) {
-            "Не удалось подготовить JavaScript-движок QuickJS"
+        check(runtime.canRead() && runtime.canExecute()) {
+            "Android не разрешает запуск QuickJS: path=${runtime.absolutePath}, " +
+                "readable=${runtime.canRead()}, executable=${runtime.canExecute()}, size=${runtime.length()}"
         }
-        // Verify that Android can actually launch the bundled ARM64 executable.
-        // File.canExecute() alone is not enough: an ABI or linker problem can
-        // still make ProcessBuilder fail when yt-dlp tries to start QuickJS.
         val probe = try {
             ProcessBuilder(runtime.absolutePath, "-e", "print('CLIPFORGE_QJS_OK')")
                 .redirectErrorStream(true)
                 .start()
         } catch (e: Exception) {
-            error("QuickJS не запускается на устройстве: \${e.message}")
+            error("Не удалось запустить QuickJS (${e.javaClass.simpleName}): ${e.message ?: "нет текста ошибки"}; " +
+                "path=${runtime.absolutePath}; exists=${runtime.exists()}; " +
+                "readable=${runtime.canRead()}; executable=${runtime.canExecute()}")
         }
         if (!probe.waitFor(10, TimeUnit.SECONDS)) {
             probe.destroyForcibly()
-            error("QuickJS не ответил за 10 секунд")
+            error("QuickJS не ответил за 10 секунд; path=${runtime.absolutePath}")
         }
         val probeOutput = probe.inputStream.bufferedReader().use { it.readText() }.trim()
         check(probe.exitValue() == 0 && probeOutput.contains("CLIPFORGE_QJS_OK")) {
-            "QuickJS не прошёл самопроверку (код \${probe.exitValue()}): $probeOutput"
+            "QuickJS не прошёл самопроверку (код ${probe.exitValue()}): $probeOutput"
         }
         return runtime
     }
-
     private fun installYoutubeClientFallback() {
         val python = Python.getInstance()
         val runner = python.getModule("ytdlp_runner")
