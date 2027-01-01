@@ -35,7 +35,9 @@ android {
 
     packaging {
         jniLibs {
-            // Keep the executable ELF intact; it is launched as a process, not loaded as a library.
+            // QuickJS is an executable stored in the native library directory.
+            // Legacy packaging extracts it to nativeLibraryDir at install time.
+            useLegacyPackaging = true
             keepDebugSymbols += "**/libqjs.so"
         }
     }
