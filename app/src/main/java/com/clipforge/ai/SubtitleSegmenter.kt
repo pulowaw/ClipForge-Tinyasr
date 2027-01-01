@@ -47,8 +47,8 @@ object SubtitleSegmenter {
             val gap = (word.start - phraseEnd).coerceAtLeast(0L)
             val candidate = "$phraseText ${word.text}"
             val duration = word.end - phraseStart
-            val endsSentence = phraseText.lastOrNull() in listOf('.', '!', '?', '…')
-            val canJoin = !endsSentence && gap <= MAX_GAP_MS &&
+            val endsSentence = phraseText.lastOrNull()?.let { it in listOf('.', '!', '?', '…') } == true
+            val canJoin = (!endsSentence || phraseEnd - phraseStart < MIN_CUE_MS) && gap <= MAX_GAP_MS &&
                 candidate.length <= MAX_CHARS && duration <= MAX_PHRASE_MS
             if (canJoin) {
                 phraseText = candidate
