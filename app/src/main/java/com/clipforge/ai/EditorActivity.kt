@@ -924,6 +924,13 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
             text = "Новый текст",
             startMs = start,
             endMs = start + 3000L,
+            style = SubtitleStyle(
+                fontName = "sans-serif-black",
+                textSize = 0.06f,
+                verticalPosition = 0.5f,
+                backgroundEnabled = false,
+                strokeEnabled = true
+            ),
             kind = "text"
         )
         selection = TimelineSelection(SelectionType.SUBTITLE, block.id)
