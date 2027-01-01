@@ -1431,7 +1431,7 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
             val st = block.style
             listOf(block.id, block.text, st.fontName, st.fontPath, st.textSize, st.textColor, st.backgroundColor,
                 st.backgroundEnabled, st.strokeEnabled, st.strokeColor, st.strokeWidth,
-                st.horizontalPosition, st.verticalPosition, st.animation).joinToString(":")
+                st.horizontalPosition, st.verticalPosition, st.animation, st.textCase).joinToString(":")
         }
         if (signature == lastOverlaySignature) return
         lastOverlaySignature = signature
@@ -1441,7 +1441,7 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
             val label = TextView(this).apply {
                 // Do not let Android draw a new overlay at (0, 0) before its saved position is applied.
                 visibility = View.INVISIBLE
-                text = block.text
+                text = formatCaptionText(block.text, style.textCase)
                 gravity = Gravity.CENTER
                 setTextColor(style.textColor)
                 textSize = (previewFrame.width * style.textSize).coerceIn(12f, 64f) /
@@ -1484,16 +1484,26 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
                     val current = project.subtitleBlocks.firstOrNull { it.id == block.id } ?: return false
                     val nextSize = (current.style.textSize * detector.scaleFactor).coerceIn(0.02f, 0.12f)
                     if (abs(nextSize - current.style.textSize) < 0.0001f) return true
-                    val nextStyle = current.style.copy(textSize = nextSize)
-                    project = project.copy(subtitleBlocks = project.subtitleBlocks.map {
-                        if (it.id == block.id) it.copy(style = nextStyle) else it
+                    val factor = nextSize / current.style.textSize
+                    project = project.copy(subtitleBlocks = project.subtitleBlocks.map { item ->
+                        if (item.kind == block.kind) item.copy(style = item.style.copy(
+                            textSize = (item.style.textSize * factor).coerceIn(0.02f, 0.12f)
+                        )) else item
                     })
                     dragChanged = true
-                    label.textSize = (previewFrame.width * nextSize).coerceIn(12f, 64f) /
-                        resources.displayMetrics.scaledDensity
-                    label.post {
-                        if (label.parent === subtitleLayer) {
-                            positionOverlayLabel(label, nextStyle.horizontalPosition, nextStyle.verticalPosition)
+                    // A pinch gesture scales every layer of the same kind, not only the touched cue.
+                    for (index in 0 until subtitleLayer.childCount) {
+                        val child = subtitleLayer.getChildAt(index) as? TextView ?: continue
+                        val childId = child.tag as? String ?: continue
+                        val childBlock = project.subtitleBlocks.firstOrNull { it.id == childId } ?: continue
+                        if (childBlock.kind != block.kind) continue
+                        child.textSize = (previewFrame.width * childBlock.style.textSize).coerceIn(12f, 64f) /
+                            resources.displayMetrics.scaledDensity
+                        child.text = formatCaptionText(childBlock.text, childBlock.style.textCase)
+                        child.post {
+                            if (child.parent === subtitleLayer) {
+                                positionOverlayLabel(child, childBlock.style.horizontalPosition, childBlock.style.verticalPosition)
+                            }
                         }
                     }
                     return true
@@ -1598,7 +1608,7 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
             val st = block.style
             listOf(block.id, block.text, st.fontName, st.fontPath, st.textSize, st.textColor, st.backgroundColor,
                 st.backgroundEnabled, st.strokeEnabled, st.strokeColor, st.strokeWidth,
-                st.horizontalPosition, st.verticalPosition, st.animation).joinToString(":")
+                st.horizontalPosition, st.verticalPosition, st.animation, st.textCase).joinToString(":")
         }
 
     private fun positionOverlayLabel(label: TextView, horizontal: Float, vertical: Float) {
