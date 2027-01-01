@@ -25,6 +25,7 @@ import dev.ffmpegkit_maintained.ytdlp.LogCallback
 import com.chaquo.python.Python
 import org.json.JSONArray
 import java.io.File
+import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 
 class MainActivity : ComponentActivity() {
@@ -307,8 +308,10 @@ class MainActivity : ComponentActivity() {
                     // yt-dlp needs both EJS challenge scripts and a real JS runtime.
                     // QuickJS is bundled as an Android arm64 executable by CI.
                     val jsRuntime = installYoutubeJsRuntime()
+                    request.addOption("--no-js-runtimes")
                     request.addOption("--js-runtimes", "quickjs:${jsRuntime.absolutePath}")
                     request.addOption("--remote-components", "ejs:github")
+                    request.addOption("--verbose")
                     val logCallback = object : LogCallback {
                         override fun onLog(level: String, message: String) {
                             appendDiagnostic(level, message)
@@ -362,8 +365,10 @@ class MainActivity : ComponentActivity() {
                             .addOption("-f", "best")
                             .addOption("--no-playlist")
                             .addOption("--no-part")
+                            .addOption("--no-js-runtimes")
                             .addOption("--js-runtimes", "quickjs:${jsRuntime.absolutePath}")
                             .addOption("--remote-components", "ejs:github")
+                            .addOption("--verbose")
                             .addOption("--clipforge-youtube-alternative-clients")
                         cookiesFile?.takeIf { it.isFile && it.length() > 0L }?.let {
                             fallbackRequest.addOption("--cookies", it.absolutePath)
@@ -417,6 +422,24 @@ class MainActivity : ComponentActivity() {
         }
         check(runtime.setExecutable(true, true) || runtime.canExecute()) {
             "Не удалось подготовить JavaScript-движок QuickJS"
+        }
+        // Verify that Android can actually launch the bundled ARM64 executable.
+        // File.canExecute() alone is not enough: an ABI or linker problem can
+        // still make ProcessBuilder fail when yt-dlp tries to start QuickJS.
+        val probe = try {
+            ProcessBuilder(runtime.absolutePath, "-e", "print('CLIPFORGE_QJS_OK')")
+                .redirectErrorStream(true)
+                .start()
+        } catch (e: Exception) {
+            error("QuickJS не запускается на устройстве: \${e.message}")
+        }
+        if (!probe.waitFor(10, TimeUnit.SECONDS)) {
+            probe.destroyForcibly()
+            error("QuickJS не ответил за 10 секунд")
+        }
+        val probeOutput = probe.inputStream.bufferedReader().use { it.readText() }.trim()
+        check(probe.exitValue() == 0 && probeOutput.contains("CLIPFORGE_QJS_OK")) {
+            "QuickJS не прошёл самопроверку (код \${probe.exitValue()}): $probeOutput"
         }
         return runtime
     }
