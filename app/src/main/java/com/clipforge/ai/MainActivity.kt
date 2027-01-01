@@ -211,20 +211,16 @@ class MainActivity : ComponentActivity() {
             setTextColor(white); setHintTextColor(muted)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
         }
-        val languageChoice = Spinner(this).apply {
-            adapter = spinnerAdapter(listOf("Автоматически", "Русская аудиодорожка", "Английская аудиодорожка"))
-        }
         content.addView(label("Ссылка на видео"))
         content.addView(link)
-        content.addView(label("Предпочитаемая аудиодорожка"), marginTop(12))
-        content.addView(languageChoice)
+        content.addView(label("Загрузка одним готовым потоком — без FFmpeg и объединения дорожек."), marginTop(10))
         darkDialog().setTitle("Загрузка видео").setView(content)
             .setNegativeButton("Отмена", null)
             .setPositiveButton("Продолжить") { _, _ ->
                 val url = link.text.toString().trim()
                 if (!url.startsWith("https://") && !url.startsWith("http://")) {
                     Toast.makeText(this, "Вставь корректную ссылку", Toast.LENGTH_SHORT).show()
-                } else startLinkDownload(url, languageChoice.selectedItemPosition)
+                } else startLinkDownload(url, 0)
             }.show()
     }
 
@@ -236,16 +232,17 @@ class MainActivity : ComponentActivity() {
         }
         val outputPrefix = "clipforge_${System.currentTimeMillis()}"
         val output = File(outputDir, "$outputPrefix.%(ext)s").absolutePath
-        val format = when (languageIndex) {
-            1 -> "bv*+ba[language=ru]/b"
-            2 -> "bv*+ba[language=en]/bv*+ba/b"
-            else -> "bv*+ba/b"
-        }
+
+        // yt-dlp-android embeds Python + yt-dlp, but does NOT bundle an FFmpeg
+        // executable. Never request separate video/audio streams here: that
+        // inevitably triggers "You have requested merging" on Android.
+        // "best" selects one already-muxed format containing both streams.
         val request = YtDlpRequest(url)
             .setOutputTemplate(output)
-            .addOption("-f", format)
-            .addOption("--merge-output-format", "mp4")
+            .addOption("-f", "best[height<=1080]/best")
             .addOption("--no-playlist")
+            .addOption("--no-part")
+
         val bar = ProgressBar(this).apply { isIndeterminate = true }
         val message = TextView(this).apply {
             text = "Подготовка загрузчика…"
@@ -272,32 +269,13 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     }
-                    val merged = YtDlp.executeAsync(request, callback).get()
-                    if (merged.isSuccess) {
-                        merged
-                    } else {
-                        // This Android package bundles yt-dlp but may not expose an
-                        // ffmpeg executable. Retry with a single muxed format, which
-                        // does not require post-download merging.
-                        outputDir.listFiles()
-                            ?.filter { it.name.startsWith(outputPrefix) }
-                            ?.forEach { it.delete() }
-                        runOnUiThread {
-                            message.text = "Повторная попытка без объединения потоков…"
-                            bar.isIndeterminate = true
-                        }
-                        val fallback = YtDlpRequest(url)
-                            .setOutputTemplate(output)
-                            .addOption("-f", "b[ext=mp4]/b")
-                            .addOption("--no-playlist")
-                        YtDlp.executeAsync(fallback, callback).get()
-                    }
+                    YtDlp.executeAsync(request, callback).get()
                 }
                 check(response.isSuccess) {
-                    "Не удалось скачать даже единый поток (код ${response.exitCode}). Возможно, сайт блокирует запрос или для ролика нет совместимого формата."
+                    "yt-dlp завершился с кодом ${response.exitCode}. Для этого видео сайт мог не предоставить готовый поток с видео и звуком."
                 }
                 val downloaded = outputDir.listFiles()
-                    ?.filter { it.isFile && it.name.startsWith("clipforge_") && it.length() > 0L }
+                    ?.filter { it.isFile && it.name.startsWith(outputPrefix) && it.length() > 0L }
                     ?.maxByOrNull { it.lastModified() }
                     ?: error("Файл загрузки не найден")
                 dialog.dismiss()
@@ -307,7 +285,7 @@ class MainActivity : ComponentActivity() {
                 startActivity(editor)
             } catch (e: Exception) {
                 dialog.dismiss()
-                val reason = e.cause?.message ?: e.message ?: "Неизвестная ошибка"
+                val reason = e.cause?.message ?: e.message ?: e.javaClass.simpleName
                 Toast.makeText(this@MainActivity, "Не удалось загрузить: $reason", Toast.LENGTH_LONG).show()
             }
         }
