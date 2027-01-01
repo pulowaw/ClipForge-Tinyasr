@@ -3,7 +3,7 @@ name: Build ClipForge AI
 
 on:
   push:
-    branches: [main, feature/editor-ui-export, feature/downloader-cookies-fallback, fix/youtube-quickjs-runtime]
+    branches: [main, feature/editor-ui-export, feature/downloader-cookies-fallback, fix/youtube-quickjs-runtime, fix/quickjs-native-library-path]
   workflow_dispatch:
 
 jobs:
