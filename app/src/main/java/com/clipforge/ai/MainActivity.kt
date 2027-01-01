@@ -18,6 +18,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import dev.ffmpegkit_maintained.ytdlp.YtDlp
+import dev.ffmpegkit_maintained.ytdlp.YtDlpRequest
+import dev.ffmpegkit_maintained.ytdlp.DownloadProgressCallback
 import org.json.JSONArray
 import java.io.File
 import kotlin.coroutines.resume
@@ -186,6 +189,8 @@ class MainActivity : ComponentActivity() {
         })
         val choose = actionButton("＋  Выбрать видео") { picker.launch(arrayOf("video/*")) }
         root.addView(choose, LinearLayout.LayoutParams(-1, dp(58)).apply { topMargin = dp(28) })
+        val download = actionButton("↧  Загрузить по ссылке") { openLinkDownloadDialog() }
+        root.addView(download, LinearLayout.LayoutParams(-1, dp(54)).apply { topMargin = dp(12) })
         status = label("ClipForge AI • офлайн-редактор").apply {
             gravity = Gravity.CENTER
             textSize = 12f
@@ -194,6 +199,95 @@ class MainActivity : ComponentActivity() {
         root.addView(status)
         showPreviousCrashIfAny()
         return root
+    }
+
+    private fun openLinkDownloadDialog() {
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(10), dp(20), dp(4))
+        }
+        val link = EditText(this).apply {
+            hint = "Ссылка YouTube / Rutube / VK Видео"
+            setTextColor(white); setHintTextColor(muted)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+        }
+        val languageChoice = Spinner(this).apply {
+            adapter = spinnerAdapter(listOf("Автоматически", "Русская аудиодорожка", "Английская аудиодорожка"))
+        }
+        content.addView(label("Ссылка на видео"))
+        content.addView(link)
+        content.addView(label("Предпочитаемая аудиодорожка"), marginTop(12))
+        content.addView(languageChoice)
+        darkDialog().setTitle("Загрузка видео").setView(content)
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Продолжить") { _, _ ->
+                val url = link.text.toString().trim()
+                if (!url.startsWith("https://") && !url.startsWith("http://")) {
+                    Toast.makeText(this, "Вставь корректную ссылку", Toast.LENGTH_SHORT).show()
+                } else startLinkDownload(url, languageChoice.selectedItemPosition)
+            }.show()
+    }
+
+    private fun startLinkDownload(url: String, languageIndex: Int) {
+        val outputDir = File(getExternalFilesDir("Movies") ?: filesDir, "ClipForgeDownloads")
+        if (!outputDir.exists() && !outputDir.mkdirs()) {
+            Toast.makeText(this, "Не удалось создать папку загрузок", Toast.LENGTH_LONG).show()
+            return
+        }
+        val output = File(outputDir, "clipforge_${System.currentTimeMillis()}.%(ext)s").absolutePath
+        val format = when (languageIndex) {
+            1 -> "bv*+ba[language=ru]/b"
+            2 -> "bv*+ba[language=en]/bv*+ba/b"
+            else -> "bv*+ba/b"
+        }
+        val request = YtDlpRequest(url)
+            .setOutputTemplate(output)
+            .addOption("-f", format)
+            .addOption("--merge-output-format", "mp4")
+            .addOption("--no-playlist")
+        val bar = ProgressBar(this).apply { isIndeterminate = true }
+        val message = TextView(this).apply {
+            text = "Подготовка загрузчика…"
+            setTextColor(white); setPadding(0, dp(8), 0, dp(8))
+        }
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(8))
+            addView(message); addView(bar)
+        }
+        val dialog = darkDialog().setTitle("Загрузка").setView(panel)
+            .setNegativeButton("Скрыть", null).create()
+        dialog.show()
+        lifecycleScope.launch {
+            try {
+                val response = withContext(Dispatchers.IO) {
+                    YtDlp.init(this@MainActivity)
+                    YtDlp.executeAsync(request, object : DownloadProgressCallback {
+                        override fun onProgressUpdate(progress: Float, etaInSeconds: Long, line: String) {
+                            runOnUiThread {
+                                bar.isIndeterminate = false
+                                bar.progress = progress.toInt().coerceIn(0, 100)
+                                message.text = "Загрузка: ${progress.toInt()}% • осталось ~${etaInSeconds}с"
+                            }
+                        }
+                    }).get()
+                }
+                check(response.isSuccess) { "Загрузчик завершился с кодом ${response.exitCode}" }
+                val downloaded = outputDir.listFiles()
+                    ?.filter { it.isFile && it.name.startsWith("clipforge_") && it.length() > 0L }
+                    ?.maxByOrNull { it.lastModified() }
+                    ?: error("Файл загрузки не найден")
+                dialog.dismiss()
+                val editor = android.content.Intent(this@MainActivity, EditorActivity::class.java).apply {
+                    putExtra(EditorActivity.EXTRA_VIDEO_URI, Uri.fromFile(downloaded).toString())
+                }
+                startActivity(editor)
+            } catch (e: Exception) {
+                dialog.dismiss()
+                val reason = e.cause?.message ?: e.message ?: "Неизвестная ошибка"
+                Toast.makeText(this@MainActivity, "Не удалось загрузить: $reason", Toast.LENGTH_LONG).show()
+            }
+        }
     }
 
     private fun showSubtitleStyleEditor() {
