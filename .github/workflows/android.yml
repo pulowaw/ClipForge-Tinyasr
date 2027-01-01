@@ -47,9 +47,9 @@ jobs:
             AR="$TOOLCHAIN/llvm-ar" \
             STRIP="$TOOLCHAIN/llvm-strip" \
             LIBS="-lm -ldl"
-          mkdir -p app/src/main/assets
-          cp /tmp/quickjs-src/qjs app/src/main/assets/qjs
-          chmod 755 app/src/main/assets/qjs
+          mkdir -p app/src/main/jniLibs/arm64-v8a
+          cp /tmp/quickjs-src/qjs app/src/main/jniLibs/arm64-v8a/libqjs.so
+          chmod 755 app/src/main/jniLibs/arm64-v8a/libqjs.so
 
       - name: Build APK
         run: gradle assembleDebug
