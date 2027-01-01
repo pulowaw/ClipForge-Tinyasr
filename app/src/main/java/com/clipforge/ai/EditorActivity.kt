@@ -317,7 +317,13 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
             }
         }
         previewFrame.addView(playerTextureView, FrameLayout.LayoutParams(-1, -1))
-        subtitleLayer = FrameLayout(this)
+        subtitleLayer = FrameLayout(this).apply {
+            addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+                if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) {
+                    post { repositionOverlayLabels() }
+                }
+            }
+        }
         previewFrame.addView(subtitleLayer, FrameLayout.LayoutParams(-1, -1))
 
         subtitlePreview = TextView(this).apply {
@@ -1445,10 +1451,14 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
                 maxWidth = (previewFrame.width * 0.9f).toInt().coerceAtLeast(dp(120))
                 elevation = dp(4).toFloat()
             }
+            label.tag = block.id
             subtitleLayer.addView(label, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.LEFT))
             label.post {
                 if (label.parent !== subtitleLayer) return@post
                 positionOverlayLabel(label, style.horizontalPosition, style.verticalPosition)
+                if (subtitleLayer.width <= 0 || subtitleLayer.height <= 0) {
+                    subtitleLayer.post { repositionOverlayLabels() }
+                }
                 when (style.animation) {
                     "Снизу" -> { val endY = label.y; label.y += label.textSize; label.animate().y(endY).setDuration(260).start() }
                     "Слева" -> { val endX = label.x; label.x -= label.textSize; label.animate().x(endX).setDuration(260).start() }
@@ -1510,19 +1520,35 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
                         val dx = event.rawX - dragTouchX
                         val dy = event.rawY - dragTouchY
                         if (abs(dx) + abs(dy) > dp(1)) dragChanged = true
-                        val maxX = (subtitleLayer.width - v.width).coerceAtLeast(0)
-                        val maxY = (subtitleLayer.height - v.height).coerceAtLeast(0)
-                        v.x = (v.x + dx).coerceIn(0f, maxX.toFloat())
-                        v.y = (v.y + dy).coerceIn(0f, maxY.toFloat())
+                        val layerWidth = subtitleLayer.width.coerceAtLeast(1)
+                        val layerHeight = subtitleLayer.height.coerceAtLeast(1)
+                        val deltaX = dx / layerWidth.toFloat()
+                        val deltaY = dy / layerHeight.toFloat()
+                        val movedPositions = mutableMapOf<String, Pair<Float, Float>>()
+                        for (index in 0 until subtitleLayer.childCount) {
+                            val child = subtitleLayer.getChildAt(index)
+                            val childId = child.tag as? String ?: continue
+                            val childBlock = project.subtitleBlocks.firstOrNull { it.id == childId } ?: continue
+                            if (childBlock.kind != block.kind) continue
+                            val maxX = (layerWidth - child.width).coerceAtLeast(0)
+                            val maxY = (layerHeight - child.height).coerceAtLeast(0)
+                            child.x = (child.x + dx).coerceIn(0f, maxX.toFloat())
+                            child.y = (child.y + dy).coerceIn(0f, maxY.toFloat())
+                            movedPositions[childId] = Pair(
+                                (child.x + child.width / 2f) / layerWidth,
+                                (child.y + child.height / 2f) / layerHeight
+                            )
+                        }
                         dragTouchX = event.rawX
                         dragTouchY = event.rawY
-                        val centerX = (v.x + v.width / 2f) / subtitleLayer.width.coerceAtLeast(1)
-                        val centerY = (v.y + v.height / 2f) / subtitleLayer.height.coerceAtLeast(1)
                         project = project.copy(subtitleBlocks = project.subtitleBlocks.map { item ->
-                            if (item.id == block.id) item.copy(style = item.style.copy(
-                                horizontalPosition = centerX.coerceIn(0.02f, 0.98f),
-                                verticalPosition = centerY.coerceIn(0.02f, 0.98f)
-                            )) else item
+                            if (item.kind == block.kind) {
+                                val position = movedPositions[item.id]
+                                item.copy(style = item.style.copy(
+                                    horizontalPosition = (position?.first ?: (item.style.horizontalPosition + deltaX)).coerceIn(0.02f, 0.98f),
+                                    verticalPosition = (position?.second ?: (item.style.verticalPosition + deltaY)).coerceIn(0.02f, 0.98f)
+                                ))
+                            } else item
                         })
                         true
                     }
@@ -1565,10 +1591,22 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
         }
 
     private fun positionOverlayLabel(label: TextView, horizontal: Float, vertical: Float) {
+        if (subtitleLayer.width <= 0 || subtitleLayer.height <= 0 || label.width <= 0 || label.height <= 0) return
         val maxLeft = (subtitleLayer.width - label.width).coerceAtLeast(0)
         val maxTop = (subtitleLayer.height - label.height).coerceAtLeast(0)
         label.x = (subtitleLayer.width * horizontal - label.width / 2f).coerceIn(0f, maxLeft.toFloat())
         label.y = (subtitleLayer.height * vertical - label.height / 2f).coerceIn(0f, maxTop.toFloat())
+    }
+
+    private fun repositionOverlayLabels() {
+        if (!::subtitleLayer.isInitialized || subtitleLayer.width <= 0 || subtitleLayer.height <= 0) return
+        for (index in 0 until subtitleLayer.childCount) {
+            val label = subtitleLayer.getChildAt(index) as? TextView ?: continue
+            val id = label.tag as? String ?: continue
+            val block = project.subtitleBlocks.firstOrNull { it.id == id } ?: continue
+            label.animate().cancel()
+            positionOverlayLabel(label, block.style.horizontalPosition, block.style.verticalPosition)
+        }
     }
 
     private fun updateUndoRedoUi() {

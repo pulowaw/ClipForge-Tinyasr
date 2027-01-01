@@ -84,6 +84,7 @@ internal class CaptionStudio(
             text = if (isTitle) "Все тексты ($count)" else "Все субтитры ($count)"
             setTextColor(Color.WHITE)
             buttonTintList = android.content.res.ColorStateList.valueOf(accent)
+            isChecked = count > 1
             visibility = if (count > 1) View.VISIBLE else View.INVISIBLE
         }
         bottom.addView(all,cell(50))
