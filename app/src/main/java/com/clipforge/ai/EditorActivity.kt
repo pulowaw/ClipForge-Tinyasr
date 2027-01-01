@@ -1170,7 +1170,7 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
             isFillViewport = true
             addView(panel)
         }
-        darkDialog().setTitle("Стиль субтитров").setView(scroll)
+        darkDialog().setTitle(if (block.kind == "text") "Стиль текста" else "Стиль субтитров").setView(scroll)
             .setNegativeButton("Отмена", null)
             .setPositiveButton("Применить") { _, _ ->
                 updateSubtitleStyle(block, block.style.copy(
@@ -1268,8 +1268,23 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
             try {
                 val json = if (withSubs) JSONArray().also { arr ->
                     project.subtitleBlocks.forEach { block ->
+                        val st = block.style
+                        val styleJson = org.json.JSONObject()
+                            .put("fontName", st.fontName)
+                            .put("fontPath", st.fontPath ?: "")
+                            .put("textSize", st.textSize.toDouble())
+                            .put("verticalPosition", st.verticalPosition.toDouble())
+                            .put("horizontalPosition", st.horizontalPosition.toDouble())
+                            .put("textColor", st.textColor)
+                            .put("backgroundColor", st.backgroundColor)
+                            .put("backgroundEnabled", st.backgroundEnabled)
+                            .put("strokeEnabled", st.strokeEnabled)
+                            .put("strokeColor", st.strokeColor)
+                            .put("strokeWidth", st.strokeWidth.toDouble())
+                            .put("animation", st.animation)
                         arr.put(org.json.JSONObject().put("start", block.startMs / 1000.0)
-                            .put("end", block.endMs / 1000.0).put("text", block.text))
+                            .put("end", block.endMs / 1000.0).put("text", block.text)
+                            .put("kind", block.kind).put("style", styleJson))
                     }
                 }.toString() else null
                 val videos = withContext(Dispatchers.Main) {
@@ -1305,7 +1320,7 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
             setPadding(dp(16), dp(12), dp(16), dp(12))
         }
         darkDialog()
-            .setTitle(if (existing == null) "Новый субтитр" else "Редактировать субтитр")
+            .setTitle(when { existing == null -> "Новый субтитр"; existing.kind == "text" -> "Редактировать текст"; else -> "Редактировать субтитр" })
             .setView(input)
             .setNegativeButton("Отмена", null)
             .setPositiveButton("Сохранить") { _, _ ->
@@ -1331,6 +1346,44 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
                 }
             }
             .show()
+    }
+
+    private fun showSubtitleDurationDialog() {
+        val block = project.subtitleBlocks.firstOrNull { it.id == selection.id } ?: return
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(12), dp(20), dp(4))
+        }
+        val startInput = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER
+            setText((block.startMs / 1000L).toString())
+            hint = "Начало, секунды"
+            setTextColor(colorWhite)
+        }
+        val endInput = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER
+            setText((block.endMs / 1000L).toString())
+            hint = "Конец, секунды"
+            setTextColor(colorWhite)
+        }
+        content.addView(TextView(this).apply { text = "Начало (сек.)"; setTextColor(colorMuted) })
+        content.addView(startInput)
+        content.addView(TextView(this).apply { text = "Конец (сек.)"; setTextColor(colorMuted) })
+        content.addView(endInput)
+        darkDialog().setTitle("Длительность слоя").setView(content)
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Применить") { _, _ ->
+                val start = startInput.text.toString().toLongOrNull()?.times(1000L)
+                val end = endInput.text.toString().toLongOrNull()?.times(1000L)
+                if (start == null || end == null || start < 0L || end <= start) {
+                    Toast.makeText(this, "Проверь время начала и конца", Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
+                }
+                val updated = project.subtitleBlocks.map {
+                    if (it.id == block.id) it.copy(startMs = start, endMs = end) else it
+                }
+                commitProjectChange(project.copy(subtitleBlocks = updated), seekMs = start)
+            }.show()
     }
 
     private fun duplicateSelectedSubtitle() {
@@ -1758,7 +1811,7 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
                 addTool("Текст") { if (block != null) showSubtitleEditDialog(block) }
                 addTool("Стиль") { editSelectedSubtitleStyle() }
                 addTool("Положение") { editSelectedSubtitlePosition() }
-                addTool("Анимация") { editSelectedSubtitleAnimation() }
+                addTool("Анимация") { editSelectedSubtitleAnimation() }\n                addTool("Длительность") { showSubtitleDurationDialog() }
                 addTool("Дублировать") { duplicateSelectedSubtitle() }
                 addTool("Удалить") { deleteSelectedSubtitle() }
             }
