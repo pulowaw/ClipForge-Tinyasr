@@ -334,49 +334,8 @@ class MainActivity : ComponentActivity() {
                         firstFailure = e
                         null
                     }
-                    val failureText = buildString {
-                        synchronized(diagnosticLog) { append(diagnosticLog) }
-                        var current: Throwable? = firstFailure
-                        repeat(8) {
-                            if (current != null) {
-                                append("\n").append(current!!.javaClass.simpleName)
-                                    .append(": ").append(current!!.message.orEmpty())
-                                current = current!!.cause
-                            }
-                        }
-                        if (firstResponse != null && !firstResponse.isSuccess) {
-                            append("\\nexitCode=").append(firstResponse.exitCode)
-                        }
-                    }
-                    val youtubeHost = Uri.parse(url).host?.lowercase().orEmpty()
-                    val isYoutube = youtubeHost == "youtube.com" || youtubeHost.endsWith(".youtube.com") ||
-                        youtubeHost == "youtu.be"
-                    val formatsMissing = Regex(
-                        "Requested format is not available|No video formats found|Only images are available|HTTP Error 403|Forbidden",
-                        RegexOption.IGNORE_CASE
-                    ).containsMatchIn(failureText)
-
-                    if (isYoutube && firstResponse?.isSuccess != true && formatsMissing) {
-                        appendDiagnostic("INFO", "Повтор YouTube: пробуем клиенты web_safari, mweb и android_vr (логика PeakCut).")
-                        outputDir.listFiles()?.filter { it.isFile && it.name.startsWith(outputPrefix) }
-                            ?.forEach { it.delete() }
-                        val fallbackRequest = YtDlpRequest(url)
-                            .setOutputTemplate(output)
-                            .addOption("-f", "best")
-                            .addOption("--no-playlist")
-                            .addOption("--no-part")
-                            .addOption("--no-js-runtimes")
-                            .addOption("--js-runtimes", "quickjs:${jsRuntime.absolutePath}")
-                            .addOption("--remote-components", "ejs:github")
-                            .addOption("--verbose")
-                            .addOption("--clipforge-youtube-alternative-clients")
-                        cookiesFile?.takeIf { it.isFile && it.length() > 0L }?.let {
-                            fallbackRequest.addOption("--cookies", it.absolutePath)
-                        }
-                        YtDlp.executeDebug(fallbackRequest, logCallback, callback).get()
-                    } else {
-                        firstResponse ?: throw IllegalStateException("Первая попытка yt-dlp завершилась ошибкой без ответа.")
-                    }
+                    firstResponse ?: throw (firstFailure
+                        ?: IllegalStateException("yt-dlp не вернул ответ после попытки загрузки."))
                 }
                 check(response.isSuccess) {
                     "yt-dlp завершился с кодом ${response.exitCode}. Для этого видео сайт мог не предоставить готовый поток с видео и звуком."
@@ -474,9 +433,16 @@ class MainActivity : ComponentActivity() {
                     opts["remote_components"] = remote_components
                     if "--verbose" in flags:
                         opts["verbose"] = True
-                    if "--clipforge-youtube-alternative-clients" in flags:
+                    # The old bundled yt-dlp (2026.06.09) defaulted to android_vr,
+                    # which YouTube began returning 403 for in August 2026. The current
+                    # yt-dlp release has updated clients; use visionos for anonymous
+                    # downloads to avoid stale android_vr/web_safari fallbacks.
+                    # Drop wrapper-injected desktop headers so each client sends its
+                    # own matching User-Agent to the video CDN.
+                    opts.pop("http_headers", None)
+                    if not opts.get("cookiefile"):
                         opts["extractor_args"] = {
-                            "youtube": {"player_client": ["web_safari", "mweb", "android_vr"]}
+                            "youtube": {"player_client": ["visionos"]}
                         }
                     return opts
                 _cli_to_opts = _clipforge_cli_to_opts
