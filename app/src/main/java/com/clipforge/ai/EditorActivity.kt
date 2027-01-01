@@ -1238,7 +1238,7 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
             setTextColor(colorWhite); setPadding(dp(12), dp(10), dp(12), dp(10))
         }
         val withSubs = CheckBox(this).apply {
-            text = "Вшить субтитры в видео"; setTextColor(colorWhite); isChecked = true
+            text = "Вшить текст и субтитры в видео"; setTextColor(colorWhite); isChecked = true
         }
         content.addView(mode); content.addView(value); content.addView(withSubs)
         darkDialog().setTitle("Нарезка видео").setView(content)
