@@ -30,6 +30,7 @@ class MainActivity : ComponentActivity() {
     private var pendingCutPoints: LongArray? = null
     private var subtitleStyle = SubtitleStyle()
     private var customFontPath: String? = null
+    private var cookiesFile: File? = null
     private lateinit var status: TextView
     private lateinit var duration: EditText
     private lateinit var language: Spinner
@@ -85,6 +86,26 @@ class MainActivity : ComponentActivity() {
                 Toast.makeText(this, "Свой шрифт добавлен", Toast.LENGTH_SHORT).show()
             }.onFailure {
                 Toast.makeText(this, "Не удалось загрузить шрифт: ${it.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private val cookiesPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            runCatching {
+                val target = File(filesDir, "yt-dlp-cookies.txt")
+                contentResolver.openInputStream(uri).use { input ->
+                    requireNotNull(input) { "Не удалось открыть файл cookies" }.use { source ->
+                        target.outputStream().use { output -> source.copyTo(output) }
+                    }
+                }
+                val header = target.bufferedReader().use { it.readLine().orEmpty() }
+                require(header.contains("Netscape", ignoreCase = true) || header.startsWith("#"))
+                cookiesFile = target
+                Toast.makeText(this, "Cookies импортированы", Toast.LENGTH_SHORT).show()
+            }.onFailure {
+                cookiesFile = null
+                Toast.makeText(this, "Не удалось импортировать cookies.txt: ${it.message}", Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -214,6 +235,11 @@ class MainActivity : ComponentActivity() {
         content.addView(label("Ссылка на видео"))
         content.addView(link)
         content.addView(label("Загрузка одним готовым потоком — без FFmpeg и объединения дорожек."), marginTop(10))
+        val cookieButton = actionButton(
+            if (cookiesFile?.exists() == true) "✓ Cookies импортированы" else "Импортировать cookies.txt (необязательно)"
+        ) { cookiesPicker.launch(arrayOf("text/plain", "application/octet-stream", "*/*")) }
+        content.addView(cookieButton, marginTop(12))
+        content.addView(label("Cookies могут помочь сайтам, которые блокируют обычный загрузчик. Файл остаётся только на устройстве."), marginTop(6))
         darkDialog().setTitle("Загрузка видео").setView(content)
             .setNegativeButton("Отмена", null)
             .setPositiveButton("Продолжить") { _, _ ->
@@ -239,12 +265,15 @@ class MainActivity : ComponentActivity() {
         // "best" selects one already-muxed format containing both streams.
         val request = YtDlpRequest(url)
             .setOutputTemplate(output)
+            // Keep a single muxed format: this app's downloader does not bundle FFmpeg.
             .addOption("-f", "best[height<=1080]/best")
-            // Avoid legacy android_vr: YouTube can return media URLs that fail with HTTP 403.
-            // Prefer current clients and retain an embeddable muxed fallback (no FFmpeg available).
-            .addOption("--extractor-args", "youtube:player_client=android,web_embedded,-android_vr")
             .addOption("--no-playlist")
             .addOption("--no-part")
+        // Do not force a YouTube player client: it can override yt-dlp's current
+        // client selection and make otherwise valid URLs fail. Cookies are optional.
+        cookiesFile?.takeIf { it.isFile && it.length() > 0L }?.let {
+            request.addOption("--cookies", it.absolutePath)
+        }
 
         val bar = ProgressBar(this).apply { isIndeterminate = true }
         val message = TextView(this).apply {
