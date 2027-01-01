@@ -1635,7 +1635,7 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
             .sortedBy { it.id }
         val signature = active.joinToString("|") { block ->
             val st = block.style
-            listOf(block.id, block.text, st.fontName, st.textSize, st.textColor, st.backgroundColor,
+            listOf(block.id, block.text, st.fontName, st.fontPath, st.textSize, st.textColor, st.backgroundColor,
                 st.backgroundEnabled, st.strokeEnabled, st.strokeColor, st.strokeWidth,
                 st.horizontalPosition, st.verticalPosition, st.animation).joinToString(":")
         }
@@ -1650,7 +1650,7 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
                 setTextColor(style.textColor)
                 textSize = (previewFrame.width * style.textSize).coerceIn(12f, 64f) /
                     resources.displayMetrics.scaledDensity
-                typeface = Typeface.create(style.fontName, Typeface.NORMAL)
+                typeface = if (!style.fontPath.isNullOrBlank() && java.io.File(style.fontPath).isFile) {\n                    runCatching { Typeface.createFromFile(style.fontPath) }.getOrDefault(Typeface.create(style.fontName, Typeface.NORMAL))\n                } else Typeface.create(style.fontName, Typeface.NORMAL)
                 setPadding(dp(10), dp(5), dp(10), dp(5))
                 background = if (style.backgroundEnabled) pillDrawable(style.backgroundColor, Color.TRANSPARENT, 8) else null
                 if (style.strokeEnabled) setShadowLayer(style.strokeWidth, 0f, 1f, style.strokeColor)
