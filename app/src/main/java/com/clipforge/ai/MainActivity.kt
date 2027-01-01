@@ -469,6 +469,7 @@ class MainActivity : ComponentActivity() {
                             i += 1
                     # yt-dlp-android 2.0.2 silently drops these CLI flags.
                     # Set the native YoutubeDL Python options directly instead.
+                    # This also makes the active runtime visible in yt-dlp verbose diagnostics.
                     opts["js_runtimes"] = runtimes
                     opts["remote_components"] = remote_components
                     if "--verbose" in flags:
