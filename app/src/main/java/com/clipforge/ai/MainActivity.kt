@@ -234,7 +234,8 @@ class MainActivity : ComponentActivity() {
             Toast.makeText(this, "Не удалось создать папку загрузок", Toast.LENGTH_LONG).show()
             return
         }
-        val output = File(outputDir, "clipforge_${System.currentTimeMillis()}.%(ext)s").absolutePath
+        val outputPrefix = "clipforge_${System.currentTimeMillis()}"
+        val output = File(outputDir, "$outputPrefix.%(ext)s").absolutePath
         val format = when (languageIndex) {
             1 -> "bv*+ba[language=ru]/b"
             2 -> "bv*+ba[language=en]/bv*+ba/b"
@@ -279,7 +280,7 @@ class MainActivity : ComponentActivity() {
                         // ffmpeg executable. Retry with a single muxed format, which
                         // does not require post-download merging.
                         outputDir.listFiles()
-                            ?.filter { it.name.startsWith("clipforge_${System.currentTimeMillis() / 1000000}") }
+                            ?.filter { it.name.startsWith(outputPrefix) }
                             ?.forEach { it.delete() }
                         runOnUiThread {
                             message.text = "Повторная попытка без объединения потоков…"
