@@ -64,6 +64,12 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
     private var isScrubbing = false
     private var resumeAfterScrub = false
     private var pendingTrimSnapshot: EditorProject? = null
+    private var cropMode = false
+    private var cropModeStartProject: EditorProject? = null
+    private var cropGestureStart: EditorProject? = null
+    private var cropGestureChanged = false
+    private var cropLastX = 0f
+    private var cropLastY = 0f
 
     private var videoPlayer: ExoPlayer? = null
     private var audioPlayer: ExoPlayer? = null
@@ -227,7 +233,66 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
         playerTextureView = TextureView(this).apply {
             // TextureView renders its own Surface; Android throws if a background drawable is set.
             isOpaque = true
-            setOnClickListener { togglePlayback() }
+            setOnClickListener { if (!cropMode) togglePlayback() }
+        }
+        val cropScaleDetector = ScaleGestureDetector(this, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScale(detector: ScaleGestureDetector): Boolean {
+                if (!cropMode) return false
+                val clip = selectedVideoClip() ?: return false
+                val nextScale = (clip.transformScale * detector.scaleFactor).coerceIn(1f, 5f)
+                if (kotlin.math.abs(nextScale - clip.transformScale) > 0.001f) {
+                    updateSelectedClipTransform(clip.copy(transformScale = nextScale))
+                    cropGestureChanged = true
+                }
+                return true
+            }
+        })
+        playerTextureView.setOnTouchListener { _, event ->
+            if (!cropMode) return@setOnTouchListener false
+            cropScaleDetector.onTouchEvent(event)
+            when (event.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> {
+                    cropGestureStart = project
+                    cropGestureChanged = false
+                    cropLastX = event.x
+                    cropLastY = event.y
+                    true
+                }
+                android.view.MotionEvent.ACTION_POINTER_DOWN -> true
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    if (event.pointerCount == 1 && !cropScaleDetector.isInProgress) {
+                        val clip = selectedVideoClip()
+                        if (clip != null) {
+                            val dx = event.x - cropLastX
+                            val dy = event.y - cropLastY
+                            val maxX = playerTextureView.width * (clip.transformScale - 1f) / 2f
+                            val maxY = playerTextureView.height * (clip.transformScale - 1f) / 2f
+                            val nextX = (clip.transformOffsetX + dx).coerceIn(-maxX, maxX)
+                            val nextY = (clip.transformOffsetY + dy).coerceIn(-maxY, maxY)
+                            if (nextX != clip.transformOffsetX || nextY != clip.transformOffsetY) {
+                                updateSelectedClipTransform(clip.copy(transformOffsetX = nextX, transformOffsetY = nextY))
+                                cropGestureChanged = true
+                            }
+                        }
+                    }
+                    cropLastX = event.x
+                    cropLastY = event.y
+                    true
+                }
+                android.view.MotionEvent.ACTION_POINTER_UP -> {
+                    cropLastX = event.getX(0)
+                    cropLastY = event.getY(0)
+                    true
+                }
+                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                    if (cropGestureChanged) cropGestureStart?.let { history.pushSnapshot(it) }
+                    cropGestureStart = null
+                    cropGestureChanged = false
+                    updateUndoRedoUi()
+                    true
+                }
+                else -> true
+            }
         }
         previewFrame.addView(playerTextureView, FrameLayout.LayoutParams(-1, -1))
         subtitleLayer = FrameLayout(this)
@@ -362,6 +427,7 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 applyActiveClipPlaybackParams()
+                project.videoClips.getOrNull(vp.currentMediaItemIndex)?.let { applyClipTransform(it) }
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -582,6 +648,7 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
         val clip = project.videoClips.getOrNull(idx) ?: return
         vp.playbackParameters = PlaybackParameters(clip.speed)
         vp.volume = if (clip.muted) 0f else clip.volume
+        applyClipTransform(clip)
     }
 
     private fun seekGlobal(targetMs: Long) {
@@ -599,6 +666,7 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
         vp.seekTo(loc.index, loc.offsetInTrimmedSourceMs)
         vp.playbackParameters = PlaybackParameters(loc.clip.speed)
         vp.volume = if (loc.clip.muted) 0f else loc.clip.volume
+        applyClipTransform(loc.clip)
     }
 
     private fun togglePlayback() {
@@ -1658,8 +1726,24 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
                 marginEnd = dp(4)
             })
         }
+        if (cropMode) {
+            addTool("↶ 90°") { rotateSelectedVideo() }
+            addTool("Отразить ↔") {
+                val clip = selectedVideoClip() ?: return@addTool
+                updateSelectedClipTransform(clip.copy(flipHorizontal = !clip.flipHorizontal))
+            }
+            addTool("Отразить ↕") {
+                val clip = selectedVideoClip() ?: return@addTool
+                updateSelectedClipTransform(clip.copy(flipVertical = !clip.flipVertical))
+            }
+            addTool("Сбросить") { resetCropTransform() }
+            addTool("Отмена") { exitCropMode(false) }
+            addTool("Готово") { exitCropMode(true) }
+            return
+        }
         when (selection.type) {
             SelectionType.VIDEO -> {
+                addTool("Кадрирование") { enterCropMode() }
                 addTool("Обрезать") { showTrimDialog() }
                 addTool("Скорость") { showSpeedDialog() }
                 addTool("Громкость") { showVolumeDialog(false) }
@@ -1732,11 +1816,67 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
     }
 
 
-    private fun rotateSelectedVideo() {
-        val updated = project.videoClips.map {
-            if (it.id == selection.id) it.copy(rotationDegrees = (it.rotationDegrees + 90) % 360) else it
+    private fun selectedVideoClip(): VideoClip? =
+        project.videoClips.firstOrNull { it.id == selection.id }
+            ?: project.findVideoClipAt(playheadMs)?.clip
+
+    private fun updateSelectedClipTransform(updatedClip: VideoClip) {
+        project = project.copy(videoClips = project.videoClips.map {
+            if (it.id == updatedClip.id) updatedClip else it
+        })
+        applyClipTransform(updatedClip)
+    }
+
+    private fun applyClipTransform(clip: VideoClip) {
+        if (!::playerTextureView.isInitialized) return
+        val scale = clip.transformScale.coerceIn(1f, 5f)
+        playerTextureView.scaleX = scale * if (clip.flipHorizontal) -1f else 1f
+        playerTextureView.scaleY = scale * if (clip.flipVertical) -1f else 1f
+        playerTextureView.rotation = clip.rotationDegrees.toFloat()
+        playerTextureView.translationX = clip.transformOffsetX
+        playerTextureView.translationY = clip.transformOffsetY
+    }
+
+    private fun enterCropMode() {
+        val clip = selectedVideoClip() ?: return
+        selection = TimelineSelection(SelectionType.VIDEO, clip.id)
+        timelineView.setSelection(selection)
+        cropModeStartProject = project
+        cropMode = true
+        videoPlayer?.pause()
+        rebuildBottomTools()
+        Toast.makeText(this, "Перетаскивай видео одним пальцем, масштабируй двумя", Toast.LENGTH_LONG).show()
+    }
+
+    private fun exitCropMode(apply: Boolean) {
+        if (!cropMode) return
+        cropMode = false
+        if (!apply) {
+            cropModeStartProject?.let { start ->
+                project = start
+                project.videoClips.firstOrNull { it.id == selection.id }?.let { applyClipTransform(it) }
+                timelineView.setProject(project, keepSelection = true)
+            }
+        } else {
+            cropModeStartProject?.let { history.pushSnapshot(it) }
         }
-        commitProjectChange(project.copy(videoClips = updated), seekMs = playheadMs)
+        cropModeStartProject = null
+        cropGestureStart = null
+        updateUndoRedoUi()
+        rebuildBottomTools()
+    }
+
+    private fun resetCropTransform() {
+        val clip = selectedVideoClip() ?: return
+        updateSelectedClipTransform(clip.copy(
+            transformScale = 1f, transformOffsetX = 0f, transformOffsetY = 0f,
+            rotationDegrees = 0, flipHorizontal = false, flipVertical = false
+        ))
+    }
+
+    private fun rotateSelectedVideo() {
+        val clip = selectedVideoClip() ?: return
+        updateSelectedClipTransform(clip.copy(rotationDegrees = (clip.rotationDegrees + 90) % 360))
     }
 
 
