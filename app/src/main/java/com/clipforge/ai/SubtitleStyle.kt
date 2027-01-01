@@ -14,7 +14,8 @@ data class SubtitleStyle(
     val strokeColor: Int = Color.BLACK,
     val strokeWidth: Float = 3.5f,
     val horizontalPosition: Float = 0.5f,
-    val animation: String = "Нет"
+    val animation: String = "Нет",
+    val textCase: String = "Как введено"
 ) {
     companion object {
         fun template(name: String): SubtitleStyle = when (name) {
