@@ -40,10 +40,12 @@ jobs:
           mkdir -p /tmp/quickjs-src
           tar -xJf /tmp/quickjs.tar.xz -C /tmp/quickjs-src --strip-components=1
           make -C /tmp/quickjs-src -j2 qjs \
+            CONFIG_CLANG=y \
+            CROSS_PREFIX="$TOOLCHAIN/aarch64-linux-android26-" \
             CC="$TOOLCHAIN/aarch64-linux-android26-clang" \
+            HOST_CC=clang \
             AR="$TOOLCHAIN/llvm-ar" \
             STRIP="$TOOLCHAIN/llvm-strip" \
-            LDFLAGS="-lm -ldl" \
             LIBS="-lm -ldl"
           mkdir -p app/src/main/assets
           cp /tmp/quickjs-src/qjs app/src/main/assets/qjs
