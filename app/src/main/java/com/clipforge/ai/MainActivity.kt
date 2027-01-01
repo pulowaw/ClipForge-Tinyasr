@@ -266,7 +266,7 @@ class MainActivity : ComponentActivity() {
         val request = YtDlpRequest(url)
             .setOutputTemplate(output)
             // Keep a single muxed format: this app's downloader does not bundle FFmpeg.
-            .addOption("-f", "best[height<=1080]/best")
+            .addOption("-f", "best")
             .addOption("--no-playlist")
             .addOption("--no-part")
         // Do not force a YouTube player client: it can override yt-dlp's current
