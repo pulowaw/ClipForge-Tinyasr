@@ -98,7 +98,7 @@ internal class CaptionStudio(
     }
     private fun refresh() {
         tabs.removeAllViews(); body.removeAllViews()
-        listOf("Шаблоны","Шрифты","Цвет","Анимация").forEachIndexed { i, name ->
+        listOf("Шаблоны","Шрифты","Цвет","Анимация","Регистр").forEachIndexed { i, name ->
             tabs.addView(label(name,i == page).apply {
                 setOnClickListener { page = i; refresh(); scroll.scrollTo(0,0) }
             },-2,dp(42))
@@ -147,11 +147,26 @@ internal class CaptionStudio(
                     }
                 }
             }
-            else -> grid(studioMotions.size,2) { i ->
+            3 -> grid(studioMotions.size,2) { i ->
                 val name = studioMotions[i]
                 label(name).apply {
                     background = tile(surface,draft.animation == name); minHeight = dp(60)
                     setOnClickListener { change(draft.copy(animation=name)) }
+                }
+            }
+            else -> {
+                listOf("Как введено", "Строчные", "Первая заглавная", "ЗАГЛАВНЫЕ").forEach { option ->
+                    val preview = when (option) {
+                        "Строчные" -> "привет"
+                        "Первая заглавная" -> "Привет"
+                        "ЗАГЛАВНЫЕ" -> "ПРИВЕТ"
+                        else -> "Привет"
+                    }
+                    body.addView(label("$preview   ·   $option", draft.textCase == option).apply {
+                        background = tile(surface, draft.textCase == option)
+                        minHeight = dp(54)
+                        setOnClickListener { change(draft.copy(textCase = option)) }
+                    }, -1, dp(54))
                 }
             }
         }
