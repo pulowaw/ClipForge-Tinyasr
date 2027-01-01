@@ -450,6 +450,27 @@ class MainActivity : ComponentActivity() {
                 _clipforge_original_cli_to_opts = _cli_to_opts
                 def _clipforge_cli_to_opts(flags):
                     opts = _clipforge_original_cli_to_opts(flags)
+                    runtimes = {}
+                    remote_components = set()
+                    i = 0
+                    while i < len(flags):
+                        flag = flags[i]
+                        if flag == "--no-js-runtimes":
+                            runtimes.clear()
+                            i += 1
+                        elif flag == "--js-runtimes" and i + 1 < len(flags):
+                            name, sep, runtime_path = flags[i + 1].partition(":")
+                            runtimes[name] = {"path": runtime_path} if sep else {}
+                            i += 2
+                        elif flag == "--remote-components" and i + 1 < len(flags):
+                            remote_components.add(flags[i + 1])
+                            i += 2
+                        else:
+                            i += 1
+                    # yt-dlp-android 2.0.2 silently drops these CLI flags.
+                    # Set the native YoutubeDL Python options directly instead.
+                    opts["js_runtimes"] = runtimes
+                    opts["remote_components"] = remote_components
                     if "--clipforge-youtube-alternative-clients" in flags:
                         opts["extractor_args"] = {
                             "youtube": {"player_client": ["web_safari", "mweb", "android_vr"]}
