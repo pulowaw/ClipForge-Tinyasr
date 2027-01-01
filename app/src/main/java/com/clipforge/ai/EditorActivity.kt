@@ -285,10 +285,8 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
                     true
                 }
                 android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
-                    if (cropGestureChanged) cropGestureStart?.let { history.pushSnapshot(it) }
                     cropGestureStart = null
                     cropGestureChanged = false
-                    updateUndoRedoUi()
                     true
                 }
                 else -> true
@@ -1858,7 +1856,9 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
                 timelineView.setProject(project, keepSelection = true)
             }
         } else {
-            cropModeStartProject?.let { history.pushSnapshot(it) }
+            cropModeStartProject?.let { before ->
+                if (before != project) history.pushSnapshot(before)
+            }
         }
         cropModeStartProject = null
         cropGestureStart = null
