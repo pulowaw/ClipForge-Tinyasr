@@ -21,6 +21,7 @@ import kotlinx.coroutines.withContext
 import dev.ffmpegkit_maintained.ytdlp.YtDlp
 import dev.ffmpegkit_maintained.ytdlp.YtDlpRequest
 import dev.ffmpegkit_maintained.ytdlp.DownloadProgressCallback
+import dev.ffmpegkit_maintained.ytdlp.LogCallback
 import org.json.JSONArray
 import java.io.File
 import kotlin.coroutines.resume
@@ -289,9 +290,23 @@ class MainActivity : ComponentActivity() {
             .setNegativeButton("Скрыть", null).create()
         dialog.show()
         lifecycleScope.launch {
+            val diagnosticLog = StringBuilder()
+            fun appendDiagnostic(level: String, line: String) {
+                synchronized(diagnosticLog) {
+                    if (diagnosticLog.length < 24000) {
+                        diagnosticLog.append("[").append(level).append("] ")
+                            .append(line).append("\n")
+                    }
+                }
+            }
             try {
                 val response = withContext(Dispatchers.IO) {
                     YtDlp.init(this@MainActivity)
+                    val logCallback = object : LogCallback {
+                        override fun onLog(level: String, message: String) {
+                            appendDiagnostic(level, message)
+                        }
+                    }
                     val callback = object : DownloadProgressCallback {
                         override fun onProgressUpdate(progress: Float, etaInSeconds: Long, line: String) {
                             runOnUiThread {
@@ -301,7 +316,7 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     }
-                    YtDlp.executeAsync(request, callback).get()
+                    YtDlp.executeDebug(request, logCallback, callback).get()
                 }
                 check(response.isSuccess) {
                     "yt-dlp завершился с кодом ${response.exitCode}. Для этого видео сайт мог не предоставить готовый поток с видео и звуком."
@@ -323,7 +338,11 @@ class MainActivity : ComponentActivity() {
                         "${error.javaClass.simpleName}: ${error.message.orEmpty()}"
                     }
                     .ifBlank { e.javaClass.simpleName }
-                showDownloadError(reason)
+                val log = synchronized(diagnosticLog) { diagnosticLog.toString() }
+                showDownloadError(
+                    if (log.isBlank()) reason
+                    else "$reason\n\n--- Диагностика yt-dlp ---\n$log"
+                )
             }
         }
     }
