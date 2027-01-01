@@ -117,7 +117,7 @@ internal fun paintCaption(canvas: Canvas, width: Int, height: Int, content: Stri
         val boxHeight = visibleLines.size * lineHeight + paddingY * 2
         val boxWidth = minOf((visibleLines.maxOfOrNull { textPaint.measureText(it) } ?: 0f) + 2 * paddingX, width * 0.96f)
         val half = boxWidth / 2
-        val centerX = (width * style.horizontalPosition).coerceIn(half, width - half)
+        val centerX = (width * style.horizontalPosition).coerceIn(0f, width.toFloat())
         val margin = minOf(boxHeight / 2, height / 2f)
         val centerY = (height * style.verticalPosition).coerceIn(margin, height - margin)
         val box = RectF(centerX - half, centerY - boxHeight / 2, centerX + half, centerY + boxHeight / 2)
