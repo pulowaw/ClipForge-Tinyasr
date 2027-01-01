@@ -12,6 +12,7 @@ import kotlin.math.roundToInt
 internal class CaptionStudio(
     private val host: Activity, private val sample: String, private val initial: SubtitleStyle,
     private val count: Int, private val isTitle: Boolean,
+    private val importFont: () -> Unit,
     private val commit: (SubtitleStyle, Boolean) -> Unit
 ) {
     private val dialog = Dialog(host, android.R.style.Theme_Material_NoActionBar)
@@ -119,6 +120,13 @@ internal class CaptionStudio(
                 }
             }
             1 -> {
+                body.addView(label("＋ Добавить свой шрифт").apply {
+                    background = tile(Color.rgb(38, 49, 29))
+                    setTextColor(accent)
+                    typeface = Typeface.DEFAULT_BOLD
+                    minHeight = dp(48)
+                    setOnClickListener { dialog.dismiss(); importFont() }
+                }, -1, dp(48))
                 slider("Размер",(draft.textSize*1000).roundToInt(),20,120) { draft = draft.copy(textSize=it/1000f) }
                 val fonts = StudioFonts.names
                 grid(fonts.size,2) { i ->
@@ -137,7 +145,7 @@ internal class CaptionStudio(
                 toggle("Обводка",draft.strokeEnabled) { change(draft.copy(strokeEnabled=it)) }
                 if (draft.strokeEnabled) {
                     palette("Цвет контура",draft.strokeColor) { change(draft.copy(strokeColor=it)) }
-                    slider("Толщина × 10",(draft.strokeWidth*10).roundToInt(),5,120) { draft=draft.copy(strokeWidth=it/10f) }
+                    slider("Толщина обводки",(draft.strokeWidth*10).roundToInt(),5,300) { change(draft.copy(strokeWidth=it/10f)) }
                 }
                 toggle("Подложка",draft.backgroundEnabled) { change(draft.copy(backgroundEnabled=it)) }
                 if (draft.backgroundEnabled) {
