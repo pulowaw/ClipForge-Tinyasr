@@ -30,6 +30,23 @@ jobs:
         with:
           gradle-version: '8.11.1'
 
+      - name: Build QuickJS for Android (arm64)
+        shell: bash
+        run: |
+          set -euo pipefail
+          NDK="$ANDROID_SDK_ROOT/ndk/27.2.12479018"
+          TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          curl -fL https://bellard.org/quickjs/quickjs-2025-09-13.tar.xz -o /tmp/quickjs.tar.xz
+          mkdir -p /tmp/quickjs-src
+          tar -xJf /tmp/quickjs.tar.xz -C /tmp/quickjs-src --strip-components=1
+          make -C /tmp/quickjs-src -j2 qjs \
+            CC="$TOOLCHAIN/aarch64-linux-android26-clang" \
+            AR="$TOOLCHAIN/llvm-ar" \
+            STRIP="$TOOLCHAIN/llvm-strip"
+          mkdir -p app/src/main/assets
+          cp /tmp/quickjs-src/qjs app/src/main/assets/qjs
+          chmod 755 app/src/main/assets/qjs
+
       - name: Build APK
         run: gradle assembleDebug
 
