@@ -304,6 +304,11 @@ class MainActivity : ComponentActivity() {
                 val response = withContext(Dispatchers.IO) {
                     YtDlp.init(this@MainActivity)
                     installYoutubeClientFallback()
+                    // yt-dlp needs both EJS challenge scripts and a real JS runtime.
+                    // QuickJS is bundled as an Android arm64 executable by CI.
+                    val jsRuntime = installYoutubeJsRuntime()
+                    request.addOption("--js-runtimes", "quickjs:${jsRuntime.absolutePath}")
+                    request.addOption("--remote-components", "ejs:github")
                     val logCallback = object : LogCallback {
                         override fun onLog(level: String, message: String) {
                             appendDiagnostic(level, message)
@@ -357,6 +362,8 @@ class MainActivity : ComponentActivity() {
                             .addOption("-f", "best")
                             .addOption("--no-playlist")
                             .addOption("--no-part")
+                            .addOption("--js-runtimes", "quickjs:${jsRuntime.absolutePath}")
+                            .addOption("--remote-components", "ejs:github")
                             .addOption("--clipforge-youtube-alternative-clients")
                         cookiesFile?.takeIf { it.isFile && it.length() > 0L }?.let {
                             fallbackRequest.addOption("--cookies", it.absolutePath)
@@ -393,6 +400,25 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    /**
+     * Copies the bundled QuickJS executable to app-private storage so yt-dlp's
+     * subprocess runner can execute it. The EJS scripts themselves are fetched
+     * from the official yt-dlp/ejs GitHub repository by yt-dlp.
+     */
+    private fun installYoutubeJsRuntime(): File {
+        val runtime = File(filesDir, "clipforge-bin/qjs")
+        if (!runtime.isFile || runtime.length() == 0L) {
+            runtime.parentFile?.mkdirs()
+            assets.open("qjs").use { input ->
+                runtime.outputStream().use { output -> input.copyTo(output) }
+            }
+        }
+        check(runtime.setExecutable(true, true) || runtime.canExecute()) {
+            "Не удалось подготовить JavaScript-движок QuickJS"
+        }
+        return runtime
     }
 
     private fun installYoutubeClientFallback() {
