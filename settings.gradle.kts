@@ -15,4 +15,11 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "ClipForge AI"
+includeBuild("yt-dlp-android-src") {
+    dependencySubstitution {
+        substitute(module("dev.ffmpegkit-maintained:yt-dlp-android"))
+            .using(project(":library"))
+    }
+}
+
 include(":app")
