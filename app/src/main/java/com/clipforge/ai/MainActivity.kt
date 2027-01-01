@@ -331,7 +331,7 @@ class MainActivity : ComponentActivity() {
                         var current: Throwable? = firstFailure
                         repeat(8) {
                             if (current != null) {
-                                append("\\n").append(current!!.javaClass.simpleName)
+                                append("\n").append(current!!.javaClass.simpleName)
                                     .append(": ").append(current!!.message.orEmpty())
                                 current = current!!.cause
                             }
