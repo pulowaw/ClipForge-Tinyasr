@@ -240,6 +240,9 @@ class MainActivity : ComponentActivity() {
         val request = YtDlpRequest(url)
             .setOutputTemplate(output)
             .addOption("-f", "best[height<=1080]/best")
+            // Avoid legacy android_vr: YouTube can return media URLs that fail with HTTP 403.
+            // Prefer current clients and retain an embeddable muxed fallback (no FFmpeg available).
+            .addOption("--extractor-args", "youtube:player_client=visionos,web_embedded,-android_vr")
             .addOption("--no-playlist")
             .addOption("--no-part")
 
