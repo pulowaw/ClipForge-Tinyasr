@@ -1514,10 +1514,12 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
                 textSize = (previewFrame.width * style.textSize).coerceIn(12f, 64f) /
                     resources.displayMetrics.scaledDensity
                 typeface = StudioFonts.face(style)
-                setPadding(dp(10), dp(5), dp(10), dp(5))
-                background = if (style.backgroundEnabled) pillDrawable(style.backgroundColor, Color.TRANSPARENT, 8) else null
                 outlineColor = style.strokeColor
                 outlineWidthPx = if (style.strokeEnabled) style.strokeWidth * previewFrame.width / 720f else 0f
+                // Keep the entire stroke inside the TextView bounds, including thick outlines.
+                val strokeInset = kotlin.math.ceil(outlineWidthPx.toDouble()).toInt()
+                setPadding(dp(10) + strokeInset, dp(5) + strokeInset, dp(10) + strokeInset, dp(5) + strokeInset)
+                background = if (style.backgroundEnabled) pillDrawable(style.backgroundColor, Color.TRANSPARENT, 8) else null
                 maxWidth = (previewFrame.width * 0.9f).toInt().coerceAtLeast(dp(120))
                 elevation = dp(4).toFloat()
             }
