@@ -317,10 +317,40 @@ class MainActivity : ComponentActivity() {
                 startActivity(editor)
             } catch (e: Exception) {
                 dialog.dismiss()
-                val reason = e.cause?.message ?: e.message ?: e.javaClass.simpleName
-                Toast.makeText(this@MainActivity, "Не удалось загрузить: $reason", Toast.LENGTH_LONG).show()
+                val reason = generateSequence<Throwable>(e) { it.cause }
+                    .take(8)
+                    .joinToString("\n\n") { error ->
+                        "${error.javaClass.simpleName}: ${error.message.orEmpty()}"
+                    }
+                    .ifBlank { e.javaClass.simpleName }
+                showDownloadError(reason)
             }
         }
+    }
+
+    private fun showDownloadError(reason: String) {
+        val details = TextView(this).apply {
+            text = reason
+            textSize = 12f
+            setTextColor(white)
+            setTextIsSelectable(true)
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+        }
+        val scroll = ScrollView(this).apply {
+            addView(details)
+            isFillViewport = true
+        }
+        darkDialog()
+            .setTitle("Не удалось загрузить")
+            .setMessage("Полная ошибка ниже. Нажми «Копировать текст», затем вставь его сюда. Не отправляй cookies.txt.")
+            .setView(scroll)
+            .setPositiveButton("Копировать текст") { _, _ ->
+                val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("ClipForge download error", reason))
+                Toast.makeText(this, "Текст ошибки скопирован", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Закрыть", null)
+            .show()
     }
 
     private fun showSubtitleStyleEditor() {
