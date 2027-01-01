@@ -262,7 +262,7 @@ class MainActivity : ComponentActivity() {
             try {
                 val response = withContext(Dispatchers.IO) {
                     YtDlp.init(this@MainActivity)
-                    YtDlp.executeAsync(request, object : DownloadProgressCallback {
+                    val callback = object : DownloadProgressCallback {
                         override fun onProgressUpdate(progress: Float, etaInSeconds: Long, line: String) {
                             runOnUiThread {
                                 bar.isIndeterminate = false
@@ -270,9 +270,31 @@ class MainActivity : ComponentActivity() {
                                 message.text = "Загрузка: ${progress.toInt()}% • осталось ~${etaInSeconds}с"
                             }
                         }
-                    }).get()
+                    }
+                    val merged = YtDlp.executeAsync(request, callback).get()
+                    if (merged.isSuccess) {
+                        merged
+                    } else {
+                        // This Android package bundles yt-dlp but may not expose an
+                        // ffmpeg executable. Retry with a single muxed format, which
+                        // does not require post-download merging.
+                        outputDir.listFiles()
+                            ?.filter { it.name.startsWith("clipforge_${System.currentTimeMillis() / 1000000}") }
+                            ?.forEach { it.delete() }
+                        runOnUiThread {
+                            message.text = "Повторная попытка без объединения потоков…"
+                            bar.isIndeterminate = true
+                        }
+                        val fallback = YtDlpRequest(url)
+                            .setOutputTemplate(output)
+                            .addOption("-f", "b[ext=mp4]/b")
+                            .addOption("--no-playlist")
+                        YtDlp.executeAsync(fallback, callback).get()
+                    }
                 }
-                check(response.isSuccess) { "Загрузчик завершился с кодом ${response.exitCode}" }
+                check(response.isSuccess) {
+                    "Не удалось скачать даже единый поток (код ${response.exitCode}). Возможно, сайт блокирует запрос или для ролика нет совместимого формата."
+                }
                 val downloaded = outputDir.listFiles()
                     ?.filter { it.isFile && it.name.startsWith("clipforge_") && it.length() > 0L }
                     ?.maxByOrNull { it.lastModified() }
