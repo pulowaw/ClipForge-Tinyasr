@@ -91,7 +91,10 @@ internal fun paintCaption(canvas: Canvas, width: Int, height: Int, content: Stri
             textSize = textPaint.textSize
         }
 
-        val maxTextWidth = width * 0.88f
+        // Reserve room for the stroke itself; measuring only the glyph fill lets thick
+        // outlines extend beyond the available line width and get clipped at the edges.
+        val strokeOutset = if (style.strokeEnabled) strokePaint.strokeWidth / 2f + width * 0.006f else 0f
+        val maxTextWidth = (width * 0.88f - strokeOutset * 2f).coerceAtLeast(width * 0.5f)
         val lines = mutableListOf<String>()
         displayContent.lines().forEach { paragraph ->
             var current = ""
