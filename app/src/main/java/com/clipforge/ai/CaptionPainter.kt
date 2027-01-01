@@ -61,9 +61,19 @@ internal fun studioPresets(): List<Pair<String, SubtitleStyle>> = listOf(
         backgroundEnabled = false, strokeColor = 0xFF281340.toInt(), strokeWidth = 5f, animation = "Слева"),
  ) + listOf("Классика", "Жирный", "Минимализм", "Кино", "Неон").map { it to SubtitleStyle.template(it) }
 
+internal fun formatCaptionText(content: String, textCase: String): String = when (textCase) {
+    "Строчные" -> content.lowercase(java.util.Locale.getDefault())
+    "Первая заглавная" -> content.lowercase(java.util.Locale.getDefault()).replaceFirstChar {
+        if (it.isLowerCase()) it.titlecase(java.util.Locale.getDefault()) else it.toString()
+    }
+    "ЗАГЛАВНЫЕ" -> content.uppercase(java.util.Locale.getDefault())
+    else -> content
+}
+
 internal fun paintCaption(canvas: Canvas, width: Int, height: Int, content: String, style: SubtitleStyle, elapsedUs: Long) {
         if (width <= 0 || height <= 0) return
         val typeface = StudioFonts.face(style)
+        val displayContent = formatCaptionText(content, style.textCase)
         val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = style.textColor
             textAlign = Paint.Align.CENTER
@@ -83,7 +93,7 @@ internal fun paintCaption(canvas: Canvas, width: Int, height: Int, content: Stri
 
         val maxTextWidth = width * 0.88f
         val lines = mutableListOf<String>()
-        content.lines().forEach { paragraph ->
+        displayContent.lines().forEach { paragraph ->
             var current = ""
             paragraph.split(Regex("\\s+")).forEach { word ->
                 val candidate = if (current.isEmpty()) word else "$current $word"
