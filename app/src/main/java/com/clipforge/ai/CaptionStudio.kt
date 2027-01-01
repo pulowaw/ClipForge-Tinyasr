@@ -128,20 +128,33 @@ internal class CaptionStudio(
                     setOnClickListener { dialog.dismiss(); importFont() }
                 }, -1, dp(48))
                 slider("Размер",(draft.textSize*1000).roundToInt(),20,120) { draft = draft.copy(textSize=it/1000f) }
+                val customFonts = java.io.File(host.filesDir, "fonts")
+                    .listFiles { file ->
+                        file.isFile && file.extension.lowercase() in setOf("ttf", "otf")
+                    }?.sortedBy { it.name.lowercase() } ?: emptyList()
                 val fonts = StudioFonts.names
-                val hasCustomFont = !draft.fontPath.isNullOrBlank() && java.io.File(draft.fontPath!!).isFile
-                val total = fonts.size + if (hasCustomFont) 1 else 0
+                val total = customFonts.size + fonts.size
                 grid(total,2) { i ->
-                    if (hasCustomFont && i == 0) {
-                        val custom = draft.copy()
+                    if (i < customFonts.size) {
+                        val file = customFonts[i]
+                        val custom = draft.copy(fontPath=file.absolutePath, fontName=file.nameWithoutExtension)
+                        val active = draft.fontPath == file.absolutePath
                         box().apply {
-                            background = tile(surface,true)
-                            addView(label("Привет").apply { typeface = StudioFonts.face(custom); textSize = 19f },-1,dp(42))
-                            addView(label("Мой шрифт ✓").apply { textSize = 11f; setTextColor(accent) },-1,dp(26))
+                            background = tile(surface,active)
+                            addView(label("Привет").apply {
+                                typeface = StudioFonts.face(custom)
+                                textSize = 19f
+                            },-1,dp(42))
+                            addView(label(file.nameWithoutExtension).apply {
+                                textSize = 11f
+                                setTextColor(if (active) accent else muted)
+                                maxLines = 1
+                                ellipsize = android.text.TextUtils.TruncateAt.END
+                            },-1,dp(26))
                             setOnClickListener { change(custom) }
                         }
                     } else {
-                        val font = fonts[if (hasCustomFont) i - 1 else i]
+                        val font = fonts[i - customFonts.size]
                         val s = draft.copy(fontPath=null,fontName=font)
                         box().apply {
                             background = tile(surface,draft.fontPath == null && draft.fontName == font)
