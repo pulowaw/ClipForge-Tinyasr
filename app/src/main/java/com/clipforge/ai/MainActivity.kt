@@ -319,20 +319,16 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
+                    var firstFailure: Exception? = null
                     val firstResponse = try {
                         YtDlp.executeDebug(request, logCallback, callback).get()
                     } catch (e: Exception) {
+                        firstFailure = e
                         null
                     }
                     val failureText = buildString {
                         synchronized(diagnosticLog) { append(diagnosticLog) }
-                        var cause: Throwable? = null
-                        try {
-                            YtDlp.executeDebug(request, logCallback, callback).get()
-                        } catch (e: Exception) {
-                            cause = e
-                        }
-                        var current = cause
+                        var current: Throwable? = firstFailure
                         repeat(8) {
                             if (current != null) {
                                 append("\\n").append(current!!.javaClass.simpleName)
