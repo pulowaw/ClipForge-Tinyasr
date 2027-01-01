@@ -34,7 +34,7 @@ class VideoTranscriber(
             append(asr.finishSession(session))
             session = 0L
 
-            return allResults.toString()
+            return SubtitleSegmenter.groupWords(allResults.toString())
         } finally {
             if (session != 0L) {
                 asr.destroySession(session)
