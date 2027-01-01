@@ -1,4 +1,5 @@
 name: Build ClipForge AI
+# Crop/transform editor validation build
 
 on:
   push:
