@@ -1454,7 +1454,7 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
             label.tag = block.id
             subtitleLayer.addView(label, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.LEFT))
             label.post {
-                if (label.parent !== subtitleLayer) return@post
+                if (label.parent !== subtitleLayer || draggingTextId != null) return@post
                 positionOverlayLabel(label, style.horizontalPosition, style.verticalPosition)
                 if (subtitleLayer.width <= 0 || subtitleLayer.height <= 0) {
                     subtitleLayer.post { repositionOverlayLabels() }
@@ -1599,6 +1599,8 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
     }
 
     private fun repositionOverlayLabels() {
+        // Keep layout callbacks from overwriting live finger-driven positions.
+        if (draggingTextId != null) return
         if (!::subtitleLayer.isInitialized || subtitleLayer.width <= 0 || subtitleLayer.height <= 0) return
         for (index in 0 until subtitleLayer.childCount) {
             val label = subtitleLayer.getChildAt(index) as? TextView ?: continue
