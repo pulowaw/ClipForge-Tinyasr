@@ -129,14 +129,26 @@ internal class CaptionStudio(
                 }, -1, dp(48))
                 slider("Размер",(draft.textSize*1000).roundToInt(),20,120) { draft = draft.copy(textSize=it/1000f) }
                 val fonts = StudioFonts.names
-                grid(fonts.size,2) { i ->
-                    val font = fonts[i]
-                    val s = draft.copy(fontPath=null,fontName=font)
-                    box().apply {
-                        background = tile(surface,draft.fontPath == null && draft.fontName == font)
-                        addView(label("Привет").apply { typeface = StudioFonts.face(s); textSize = 19f },-1,dp(42))
-                        addView(label(font).apply { textSize = 11f; setTextColor(muted) },-1,dp(26))
-                        setOnClickListener { change(s) }
+                val hasCustomFont = !draft.fontPath.isNullOrBlank() && java.io.File(draft.fontPath!!).isFile
+                val total = fonts.size + if (hasCustomFont) 1 else 0
+                grid(total,2) { i ->
+                    if (hasCustomFont && i == 0) {
+                        val custom = draft.copy()
+                        box().apply {
+                            background = tile(surface,true)
+                            addView(label("Привет").apply { typeface = StudioFonts.face(custom); textSize = 19f },-1,dp(42))
+                            addView(label("Мой шрифт ✓").apply { textSize = 11f; setTextColor(accent) },-1,dp(26))
+                            setOnClickListener { change(custom) }
+                        }
+                    } else {
+                        val font = fonts[if (hasCustomFont) i - 1 else i]
+                        val s = draft.copy(fontPath=null,fontName=font)
+                        box().apply {
+                            background = tile(surface,draft.fontPath == null && draft.fontName == font)
+                            addView(label("Привет").apply { typeface = StudioFonts.face(s); textSize = 19f },-1,dp(42))
+                            addView(label(font).apply { textSize = 11f; setTextColor(muted) },-1,dp(26))
+                            setOnClickListener { change(s) }
+                        }
                     }
                 }
             }
