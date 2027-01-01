@@ -1122,25 +1122,114 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
         }
         val mode = Spinner(this).apply {
             adapter = ArrayAdapter(this@EditorActivity, android.R.layout.simple_spinner_dropdown_item,
-                listOf("По длительности (секунды)", "На количество частей"))
+                listOf("По длительности (секунды)", "На количество частей", "По смысловым паузам в речи"))
         }
         val value = EditText(this).apply {
-            setText("60"); hint = "Например, 30 или 5"; inputType = InputType.TYPE_CLASS_NUMBER
+            setText("60"); hint = "Целевая длительность в секундах"; inputType = InputType.TYPE_CLASS_NUMBER
             setTextColor(colorWhite); setPadding(dp(12), dp(10), dp(12), dp(10))
         }
         val withSubs = CheckBox(this).apply {
             text = "Вшить текст и субтитры в видео"; setTextColor(colorWhite); isChecked = true
         }
         content.addView(mode); content.addView(value); content.addView(withSubs)
+        mode.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
+            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
+                value.hint = if (position == 2) "Желаемая длина части (сек.)" else "Например, 30 или 5"
+            }
+        }
         darkDialog().setTitle("Нарезка видео").setView(content)
             .setNegativeButton("Отмена", null)
             .setPositiveButton("Начать") { _, _ ->
                 val amount = value.text.toString().toIntOrNull()
-                val byCount = mode.selectedItemPosition == 1
-                if (amount == null || amount !in 1..(if (byCount) 500 else 3600)) {
+                val selected = mode.selectedItemPosition
+                if (amount == null || amount !in 1..3600 || (selected == 1 && amount > 500)) {
                     Toast.makeText(this, "Проверь значение нарезки", Toast.LENGTH_SHORT).show()
-                } else exportSplit(amount, byCount, withSubs.isChecked)
+                } else if (selected == 2) {
+                    val cuts = buildSpeechCutPoints(amount * 1000L)
+                    if (cuts.isEmpty()) Toast.makeText(this,
+                        "Не хватает субтитров с таймингами. Сначала распознай речь.", Toast.LENGTH_LONG).show()
+                    else exportSplitAtPoints(cuts, withSubs.isChecked)
+                } else exportSplit(amount, selected == 1, withSubs.isChecked)
             }.show()
+    }
+
+    // Finds phrase boundaries near the requested duration. This is speech-aware
+    // splitting by word timings and pauses, not a claim of semantic AI understanding.
+    private fun buildSpeechCutPoints(targetMs: Long): List<Long> {
+        val words = project.subtitleBlocks.filter { it.kind != "text" && it.text.isNotBlank() }
+            .sortedBy { it.startMs }
+        if (words.size < 2) return emptyList()
+        val duration = project.videoClips.singleOrNull()?.sourceDurationMs ?: return emptyList()
+        val cuts = mutableListOf<Long>()
+        var segmentStart = 0L
+        while (duration - segmentStart > targetMs * 1.45f) {
+            val minAt = segmentStart + (targetMs * 0.65f).toLong()
+            val maxAt = minOf(segmentStart + (targetMs * 1.4f).toLong(), duration - targetMs / 2)
+            val candidates = words.zipWithNext().mapNotNull { (a, b) ->
+                val boundary = (a.endMs + b.startMs) / 2L
+                if (boundary in minAt..maxAt) {
+                    val pause = (b.startMs - a.endMs).coerceAtLeast(0L)
+                    Triple(boundary, pause, kotlin.math.abs(boundary - (segmentStart + targetMs)))
+                } else null
+            }
+            if (candidates.isEmpty()) break
+            val chosen = candidates.maxByOrNull { (_, pause, distance) ->
+                (pause.coerceAtMost(1200L) * 2L) - distance / 8L
+            } ?: break
+            if (chosen.first <= segmentStart) break
+            cuts += chosen.first
+            segmentStart = chosen.first
+        }
+        return cuts
+    }
+
+    private fun exportSplitAtPoints(cutPointsMs: List<Long>, withSubs: Boolean) {
+        if (project.videoClips.size != 1) {
+            Toast.makeText(this, "Нарезка работает с одним исходным видео.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val clip = project.videoClips.first()
+        val progress = ProgressBar(this).apply { isIndeterminate = true }
+        val dialog = AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+            .setTitle("Смысловая нарезка").setMessage("Поиск границ фраз и экспорт…")
+            .setView(progress).setNegativeButton("Отмена", null).create()
+        dialog.show()
+        lifecycleScope.launch {
+            try {
+                val json = if (withSubs) JSONArray().also { arr ->
+                    project.subtitleBlocks.forEach { block ->
+                        val st = block.style
+                        val styleJson = org.json.JSONObject()
+                            .put("fontName", st.fontName).put("fontPath", st.fontPath ?: "")
+                            .put("textSize", st.textSize.toDouble())
+                            .put("verticalPosition", st.verticalPosition.toDouble())
+                            .put("horizontalPosition", st.horizontalPosition.toDouble())
+                            .put("textColor", st.textColor).put("backgroundColor", st.backgroundColor)
+                            .put("backgroundEnabled", st.backgroundEnabled).put("strokeEnabled", st.strokeEnabled)
+                            .put("strokeColor", st.strokeColor).put("strokeWidth", st.strokeWidth.toDouble())
+                            .put("animation", st.animation)
+                        arr.put(org.json.JSONObject().put("start", block.startMs / 1000.0)
+                            .put("end", block.endMs / 1000.0).put("text", block.text)
+                            .put("kind", block.kind).put("style", styleJson))
+                    }
+                }.toString() else null
+                val videos = withContext(Dispatchers.Main) {
+                    VideoSplitter(this@EditorActivity).splitAtPoints(
+                        Uri.parse(clip.uriString), cutPointsMs, json,
+                        project.subtitleBlocks.firstOrNull()?.style ?: SubtitleStyle()
+                    )
+                }
+                val published = withContext(Dispatchers.IO) {
+                    PublicMediaExporter(this@EditorActivity).publish(videos, emptyList())
+                }
+                Toast.makeText(this@EditorActivity,
+                    "Готово: ${published.first} смысловых частей. Movies/ClipForge",
+                    Toast.LENGTH_LONG).show()
+            } catch (e: Exception) {
+                Toast.makeText(this@EditorActivity, "Ошибка нарезки: ${e.message}", Toast.LENGTH_LONG).show()
+            } finally { dialog.dismiss() }
+        }
     }
 
     private fun exportSplit(amount: Int, byCount: Boolean, withSubs: Boolean) {
