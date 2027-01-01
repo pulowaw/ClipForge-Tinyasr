@@ -148,6 +148,7 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        StudioFonts.load(assets)
         window.statusBarColor = colorBg
         window.navigationBarColor = colorBg
 
@@ -988,232 +989,19 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
 
     private fun editSelectedSubtitleStyle() {
         val block = project.subtitleBlocks.firstOrNull { it.id == selection.id } ?: return
-        val colors = listOf(Color.WHITE, Color.YELLOW, Color.CYAN, Color.GREEN, Color.MAGENTA,
-            Color.RED, Color.rgb(255, 165, 0), Color.rgb(180, 120, 255), Color.BLACK, colorLime)
-        var chosenColor = block.style.textColor
-        var chosenBackground = block.style.backgroundColor
-        var chosenStrokeColor = block.style.strokeColor
-        var chosenFont = block.style.fontName
-        var chosenAnimation = block.style.animation
-        var chosenBackgroundEnabled = block.style.backgroundEnabled
-        var chosenStrokeEnabled = block.style.strokeEnabled
-        var chosenSize = block.style.textSize
-
-        val panel = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(12), dp(18), dp(16))
-            setBackgroundColor(colorSurface)
-        }
-        val previewCard = LinearLayout(this).apply {
-            gravity = Gravity.CENTER
-            setPadding(dp(12), dp(12), dp(12), dp(12))
-            background = pillDrawable(Color.rgb(8, 10, 14), colorBorder, 14)
-        }
-        val preview = TextView(this).apply {
-            text = block.text.ifBlank { "Пример субтитров" }
-            gravity = Gravity.CENTER
-            textSize = (chosenSize * 520f).coerceIn(15f, 40f)
-            setTextColor(chosenColor)
-            typeface = Typeface.create(chosenFont, Typeface.NORMAL)
-            setPadding(dp(14), dp(10), dp(14), dp(10))
-            maxLines = 3
-        }
-        previewCard.addView(preview, LinearLayout.LayoutParams(-1, -2))
-        panel.addView(previewCard, LinearLayout.LayoutParams(-1, dp(112)).apply { bottomMargin = dp(12) })
-
-        fun refreshPreview() {
-            preview.textSize = (chosenSize * 520f).coerceIn(15f, 40f)
-            preview.setTextColor(chosenColor)
-            preview.typeface = Typeface.create(chosenFont, Typeface.NORMAL)
-            preview.background = if (chosenBackgroundEnabled) pillDrawable(chosenBackground, colorBorder, 10) else null
-            if (chosenStrokeEnabled) preview.setShadowLayer(5f, 0f, 2f, chosenStrokeColor)
-            else preview.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
-        }
-        fun section(name: String) {
-            panel.addView(TextView(this).apply {
-                text = name.uppercase(Locale.getDefault())
-                textSize = 11f
-                letterSpacing = 0.09f
-                typeface = Typeface.DEFAULT_BOLD
-                setTextColor(colorMuted)
-                setPadding(dp(2), dp(12), 0, dp(7))
-            })
-        }
-        fun chipRow(labels: List<String>, initial: Int, onPick: (Int) -> Unit) {
-            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            val chips = mutableListOf<TextView>()
-            fun paintSelected(index: Int) {
-                chips.forEachIndexed { i, chip ->
-                    chip.setTextColor(if (i == index) Color.BLACK else colorWhite)
-                    chip.background = pillDrawable(if (i == index) colorLime else colorCard,
-                        if (i == index) colorLime else colorBorder, 9)
-                }
+        val group = project.subtitleBlocks.filter { it.kind == block.kind }
+        CaptionStudio(this, block.text, block.style, group.size, block.kind == "text") { style, all ->
+            val updated = project.subtitleBlocks.map { item ->
+                if (item.id == block.id || (all && item.kind == block.kind)) {
+                    item.copy(style = style.copy(horizontalPosition = item.style.horizontalPosition,
+                        verticalPosition = item.style.verticalPosition))
+                } else item
             }
-            labels.forEachIndexed { index, label ->
-                val chip = TextView(this).apply {
-                    text = label
-                    gravity = Gravity.CENTER
-                    textSize = 12f
-                    setPadding(dp(11), dp(9), dp(11), dp(9))
-                    setOnClickListener {
-                        paintSelected(index)
-                        onPick(index)
-                    }
-                }
-                chips.add(chip)
-                row.addView(chip, LinearLayout.LayoutParams(-2, dp(38)).apply { marginEnd = dp(6) })
-            }
-            paintSelected(initial.coerceIn(labels.indices))
-            panel.addView(HorizontalScrollView(this).apply {
-                isHorizontalScrollBarEnabled = false
-                addView(row)
-            })
-        }
-        fun swatchRow(values: List<Int>, selected: Int, onPick: (Int) -> Unit) {
-            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            val swatches = mutableListOf<View>()
-            values.forEachIndexed { index, value ->
-                val swatch = View(this).apply {
-                    background = GradientDrawable().apply {
-                        shape = GradientDrawable.OVAL
-                        setColor(value)
-                        setStroke(dp(2), if (value == selected) colorLime else colorBorder)
-                    }
-                    setOnClickListener {
-                        swatches.forEachIndexed { i, v ->
-                            v.background = GradientDrawable().apply {
-                                shape = GradientDrawable.OVAL
-                                setColor(values[i])
-                                setStroke(dp(2), if (i == index) colorLime else colorBorder)
-                            }
-                        }
-                        onPick(value)
-                        refreshPreview()
-                    }
-                }
-                swatches.add(swatch)
-                row.addView(swatch, LinearLayout.LayoutParams(dp(32), dp(32)).apply { marginEnd = dp(8) })
-            }
-            panel.addView(HorizontalScrollView(this).apply {
-                isHorizontalScrollBarEnabled = false
-                addView(row)
-            })
-        }
-
-        lateinit var sizeLabel: TextView
-        lateinit var sizeBar: SeekBar
-        section("Готовые стили")
-        val presets = listOf("Свои", "Классика", "Жирный", "Минимализм", "Кино", "Неон")
-        chipRow(presets, 0) { index ->
-            if (index > 0) {
-                val preset = SubtitleStyle.template(presets[index])
-                chosenColor = preset.textColor
-                chosenFont = preset.fontName
-                chosenSize = preset.textSize
-                chosenBackground = preset.backgroundColor
-                chosenStrokeColor = preset.strokeColor
-                chosenBackgroundEnabled = preset.backgroundEnabled
-                chosenStrokeEnabled = preset.strokeEnabled
-                sizeBar.progress = ((chosenSize - 0.02f) * 1000).toInt().coerceIn(0, 100)
-                sizeLabel.text = "Размер ${(chosenSize * 1000).toInt()}%"
-                refreshPreview()
-            }
-        }
-
-        section("Цвет текста")
-        swatchRow(colors, chosenColor) { chosenColor = it }
-
-        section("Шрифт")
-        val fonts = listOf("sans-serif", "sans-serif-medium", "sans-serif-black", "serif", "casual", "monospace")
-        chipRow(listOf("Обычный", "Средний", "Жирный", "С засечками", "Рукописный", "Моно"),
-            fonts.indexOf(chosenFont).coerceAtLeast(0)) { index ->
-            chosenFont = fonts[index]
-            refreshPreview()
-        }
-
-        section("Размер текста")
-        sizeLabel = TextView(this).apply {
-            text = "Размер ${(chosenSize * 1000).toInt()}%"
-            textSize = 12f
-            setTextColor(colorWhite)
-        }
-        panel.addView(sizeLabel)
-        sizeBar = SeekBar(this).apply {
-            max = 100
-            progress = ((chosenSize - 0.02f) * 1000).toInt().coerceIn(0, 100)
-            progressTintList = ColorStateList.valueOf(colorLime)
-            thumbTintList = ColorStateList.valueOf(Color.WHITE)
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(seek: SeekBar?, progress: Int, fromUser: Boolean) {
-                    chosenSize = 0.02f + progress / 1000f
-                    sizeLabel.text = "Размер ${(chosenSize * 1000).toInt()}%"
-                    refreshPreview()
-                }
-                override fun onStartTrackingTouch(seek: SeekBar?) = Unit
-                override fun onStopTrackingTouch(seek: SeekBar?) = Unit
-            })
-        }
-        panel.addView(sizeBar)
-
-        section("Подложка")
-        val backgroundToggle = CheckBox(this).apply {
-            text = "Показывать фон"
-            setTextColor(colorWhite)
-            isChecked = chosenBackgroundEnabled
-            buttonTintList = ColorStateList.valueOf(colorLime)
-            setOnCheckedChangeListener { _, checked ->
-                chosenBackgroundEnabled = checked
-                refreshPreview()
-            }
-        }
-        panel.addView(backgroundToggle)
-        swatchRow(listOf(Color.BLACK, Color.rgb(30, 34, 48), Color.rgb(20, 100, 160), colorLime),
-            chosenBackground) { chosenBackground = it }
-
-        section("Обводка и тень")
-        val strokeToggle = CheckBox(this).apply {
-            text = "Включить контур / тень"
-            setTextColor(colorWhite)
-            isChecked = chosenStrokeEnabled
-            buttonTintList = ColorStateList.valueOf(colorLime)
-            setOnCheckedChangeListener { _, checked ->
-                chosenStrokeEnabled = checked
-                refreshPreview()
-            }
-        }
-        panel.addView(strokeToggle)
-        swatchRow(listOf(Color.BLACK, Color.WHITE, Color.rgb(35, 40, 100), colorLime),
-            chosenStrokeColor) { chosenStrokeColor = it }
-
-        section("Анимация")
-        val animations = listOf("Нет", "Появление", "Прыжок", "Плавно")
-        chipRow(animations, animations.indexOf(chosenAnimation).coerceAtLeast(0)) { index ->
-            chosenAnimation = animations[index]
-            preview.animate().cancel()
-            preview.alpha = if (chosenAnimation == "Плавно") 0.55f else 1f
-            preview.scaleX = if (chosenAnimation == "Прыжок") 0.9f else 1f
-            preview.scaleY = preview.scaleX
-        }
-
-        refreshPreview()
-        val scroll = ScrollView(this).apply {
-            isFillViewport = true
-            addView(panel)
-        }
-        darkDialog().setTitle(if (block.kind == "text") "Стиль текста" else "Стиль субтитров").setView(scroll)
-            .setNegativeButton("Отмена", null)
-            .setPositiveButton("Применить") { _, _ ->
-                updateSubtitleStyle(block, block.style.copy(
-                    fontName = chosenFont,
-                    textColor = chosenColor,
-                    textSize = chosenSize,
-                    backgroundColor = chosenBackground,
-                    backgroundEnabled = chosenBackgroundEnabled,
-                    strokeEnabled = chosenStrokeEnabled,
-                    strokeColor = chosenStrokeColor,
-                    animation = chosenAnimation
-                ))
-            }.show()
+            commitProjectChange(project.copy(subtitleBlocks = updated), seekMs = playheadMs)
+            selection = TimelineSelection(SelectionType.SUBTITLE, block.id)
+            timelineView.setSelection(selection)
+            rebuildBottomTools()
+        }.show()
     }
 
     private fun updateSubtitleStyle(block: SubtitleBlock, style: SubtitleStyle) {
@@ -1226,7 +1014,7 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
 
     private fun editSelectedSubtitleAnimation() {
         val block = project.subtitleBlocks.firstOrNull { it.id == selection.id } ?: return
-        val options = arrayOf("Нет", "Появление", "Прыжок", "Плавно")
+        val options = studioMotions.toTypedArray()
         darkDialog().setTitle("Анимация текста").setItems(options) { _, which ->
             val updated = project.subtitleBlocks.map { if (it.id == block.id) it.copy(style = it.style.copy(animation = options[which])) else it }
             commitProjectChange(project.copy(subtitleBlocks = updated), seekMs = playheadMs)
@@ -1650,9 +1438,7 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
                 setTextColor(style.textColor)
                 textSize = (previewFrame.width * style.textSize).coerceIn(12f, 64f) /
                     resources.displayMetrics.scaledDensity
-                typeface = if (!style.fontPath.isNullOrBlank() && java.io.File(style.fontPath).isFile) {
-                    runCatching { Typeface.createFromFile(style.fontPath) }.getOrDefault(Typeface.create(style.fontName, Typeface.NORMAL))
-                } else Typeface.create(style.fontName, Typeface.NORMAL)
+                typeface = StudioFonts.face(style)
                 setPadding(dp(10), dp(5), dp(10), dp(5))
                 background = if (style.backgroundEnabled) pillDrawable(style.backgroundColor, Color.TRANSPARENT, 8) else null
                 if (style.strokeEnabled) setShadowLayer(style.strokeWidth, 0f, 1f, style.strokeColor)
@@ -1664,9 +1450,11 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
                 if (label.parent !== subtitleLayer) return@post
                 positionOverlayLabel(label, style.horizontalPosition, style.verticalPosition)
                 when (style.animation) {
+                    "Снизу" -> { val endY = label.y; label.y += label.textSize; label.animate().y(endY).setDuration(260).start() }
+                    "Слева" -> { val endX = label.x; label.x -= label.textSize; label.animate().x(endX).setDuration(260).start() }
                     "Появление" -> { label.alpha = 0f; label.animate().alpha(1f).setDuration(220).start() }
                     "Прыжок" -> { label.scaleX = 0.65f; label.scaleY = 0.65f; label.animate().scaleX(1f).scaleY(1f).setDuration(260).start() }
-                    "Плавно" -> { label.alpha = 0.35f; label.animate().alpha(1f).setDuration(450).start() }
+                    "Плавно" -> { label.alpha = 0f; label.animate().alpha(1f).setDuration(450).start() }
                 }
             }
 
@@ -1771,7 +1559,7 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
         .sortedBy { it.id }
         .joinToString("|") { block ->
             val st = block.style
-            listOf(block.id, block.text, st.fontName, st.textSize, st.textColor, st.backgroundColor,
+            listOf(block.id, block.text, st.fontName, st.fontPath, st.textSize, st.textColor, st.backgroundColor,
                 st.backgroundEnabled, st.strokeEnabled, st.strokeColor, st.strokeWidth,
                 st.horizontalPosition, st.verticalPosition, st.animation).joinToString(":")
         }
@@ -1801,6 +1589,10 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
                 textSize = 12f
                 setTextColor(colorWhite)
                 background = pillDrawable(colorCard, colorBorder, 9)
+                if (label.startsWith("✦") || label == "AI субтитры") {
+                    background = pillDrawable(Color.rgb(38, 49, 29), colorLime, 14)
+                    setTextColor(colorLime)
+                }
                 setPadding(dp(13), dp(10), dp(13), dp(10))
                 setOnClickListener { action() }
             }
@@ -1841,7 +1633,7 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
             SelectionType.SUBTITLE -> {
                 val block = project.subtitleBlocks.firstOrNull { it.id == selection.id }
                 addTool(if (block?.kind == "text") "Изменить текст" else "Текст") { if (block != null) showSubtitleEditDialog(block) }
-                addTool(if (block?.kind == "text") "Стиль текста" else "Стиль") { editSelectedSubtitleStyle() }
+                addTool(if (block?.kind == "text") "✦ Стиль текста" else "✦ Стиль") { editSelectedSubtitleStyle() }
                 addTool("Положение") { editSelectedSubtitlePosition() }
                 addTool("Анимация") { editSelectedSubtitleAnimation() }
                 addTool("Свой шрифт") { customFontTargetId = block?.id; editorFontPicker.launch(arrayOf("font/ttf", "font/otf", "application/octet-stream")) }
