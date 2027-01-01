@@ -3,7 +3,7 @@ name: Build ClipForge AI
 
 on:
   push:
-    branches: [main, feature/editor-ui-export, feature/downloader-cookies-fallback, fix/youtube-quickjs-runtime, fix/quickjs-native-library-path, fix/quickjs-ng-runtime]
+    branches: [main, feature/editor-ui-export, feature/downloader-cookies-fallback, fix/youtube-quickjs-runtime, fix/quickjs-native-library-path, fix/quickjs-ng-runtime, fix/youtube-yt-dlp-2026-12-12]
   workflow_dispatch:
 
 jobs:
@@ -14,11 +14,23 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Checkout current yt-dlp Android library source
+        uses: actions/checkout@v4
+        with:
+          repository: ffmpegkit-maintained/yt-dlp-android
+          ref: main
+          path: yt-dlp-android-src
+
       - name: Setup JDK
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
@@ -48,6 +60,13 @@ jobs:
           mkdir -p app/src/main/jniLibs/arm64-v8a
           cp /tmp/quickjs-ng/build/qjs app/src/main/jniLibs/arm64-v8a/libqjs.so
           chmod 755 app/src/main/jniLibs/arm64-v8a/libqjs.so
+
+      - name: Pin current yt-dlp release in embedded Android library
+        shell: bash
+        run: |
+          set -euo pipefail
+          sed -i 's/install "yt-dlp==2026.11.23"/install "yt-dlp==2026.12.12"/' yt-dlp-android-src/library/build.gradle
+          grep -F 'install "yt-dlp==2026.12.12"' yt-dlp-android-src/library/build.gradle
 
       - name: Build APK
         run: gradle assembleDebug
