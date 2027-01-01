@@ -123,6 +123,29 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
         if (uri != null) importAudioClip(uri)
     }
 
+    private var customFontTargetId: String? = null
+    private val editorFontPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val targetId = customFontTargetId
+        customFontTargetId = null
+        if (uri != null && targetId != null) {
+            runCatching {
+                val extension = if (contentResolver.getType(uri)?.contains("opentype") == true) ".otf" else ".ttf"
+                val target = java.io.File(cacheDir, "clipforge-editor-font-${System.currentTimeMillis()}$extension")
+                contentResolver.openInputStream(uri).use { input ->
+                    requireNotNull(input) { "Не удалось открыть файл шрифта" }.use { source ->
+                        target.outputStream().use { output -> source.copyTo(output) }
+                    }
+                }
+                Typeface.createFromFile(target)
+                val block = project.subtitleBlocks.firstOrNull { it.id == targetId } ?: return@runCatching
+                updateSubtitleStyle(block, block.style.copy(fontPath = target.absolutePath))
+                Toast.makeText(this, "Свой шрифт применён", Toast.LENGTH_SHORT).show()
+            }.onFailure {
+                Toast.makeText(this, "Не удалось загрузить шрифт: ${it.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.statusBarColor = colorBg
@@ -1808,10 +1831,12 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
             }
             SelectionType.SUBTITLE -> {
                 val block = project.subtitleBlocks.firstOrNull { it.id == selection.id }
-                addTool("Текст") { if (block != null) showSubtitleEditDialog(block) }
-                addTool("Стиль") { editSelectedSubtitleStyle() }
+                addTool(if (block?.kind == "text") "Изменить текст" else "Текст") { if (block != null) showSubtitleEditDialog(block) }
+                addTool(if (block?.kind == "text") "Стиль текста" else "Стиль") { editSelectedSubtitleStyle() }
                 addTool("Положение") { editSelectedSubtitlePosition() }
-                addTool("Анимация") { editSelectedSubtitleAnimation() }\n                addTool("Длительность") { showSubtitleDurationDialog() }
+                addTool("Анимация") { editSelectedSubtitleAnimation() }
+                addTool("Свой шрифт") { customFontTargetId = block?.id; editorFontPicker.launch(arrayOf("font/ttf", "font/otf", "application/octet-stream")) }
+                addTool("Длительность") { showSubtitleDurationDialog() }
                 addTool("Дублировать") { duplicateSelectedSubtitle() }
                 addTool("Удалить") { deleteSelectedSubtitle() }
             }
