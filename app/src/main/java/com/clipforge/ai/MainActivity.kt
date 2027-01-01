@@ -352,7 +352,7 @@ class MainActivity : ComponentActivity() {
                     val isYoutube = youtubeHost == "youtube.com" || youtubeHost.endsWith(".youtube.com") ||
                         youtubeHost == "youtu.be"
                     val formatsMissing = Regex(
-                        "Requested format is not available|No video formats found|Only images are available",
+                        "Requested format is not available|No video formats found|Only images are available|HTTP Error 403|Forbidden",
                         RegexOption.IGNORE_CASE
                     ).containsMatchIn(failureText)
 
@@ -471,6 +471,8 @@ class MainActivity : ComponentActivity() {
                     # Set the native YoutubeDL Python options directly instead.
                     opts["js_runtimes"] = runtimes
                     opts["remote_components"] = remote_components
+                    if "--verbose" in flags:
+                        opts["verbose"] = True
                     if "--clipforge-youtube-alternative-clients" in flags:
                         opts["extractor_args"] = {
                             "youtube": {"player_client": ["web_safari", "mweb", "android_vr"]}
