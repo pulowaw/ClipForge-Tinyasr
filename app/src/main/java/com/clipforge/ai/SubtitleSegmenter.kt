@@ -4,12 +4,12 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Keeps ASR captions word-by-word while making very short words readable.
- * A following word is never allowed to overlap the previous caption.
+ * Keeps ASR captions word-by-word and follows the original speech timing.
+ * A word stays visible until the next word begins. During a long pause,
+ * the last word is cleared shortly after its spoken end.
  */
 object SubtitleSegmenter {
-    private const val MIN_WORD_MS = 300L
-    private const val GAP_MS = 25L
+    private const val LONG_PAUSE_HOLD_MS = 700L
 
     private data class Word(val text: String, val start: Long, val end: Long)
 
@@ -27,20 +27,23 @@ object SubtitleSegmenter {
         words.sortBy { it.start }
 
         val result = JSONArray()
-        var previousEnd = 0L
-        for (word in words) {
-            // Preserve the ASR start whenever possible. If the preceding word
-            // needs extra reading time, queue this word after it instead of
-            // rendering two captions on top of each other.
-            val start = maxOf(word.start, previousEnd + if (previousEnd > 0L) GAP_MS else 0L)
-            val end = maxOf(word.end, start + MIN_WORD_MS)
+        for (i in words.indices) {
+            val word = words[i]
+            val nextStart = words.getOrNull(i + 1)?.start
+            // Do not move the word's start forward or impose an artificial
+            // minimum duration: that makes captions lag behind the voice.
+            // Keep it up to the next word; for a genuine pause, clear it
+            // 700 ms after its spoken end instead of leaving it on screen.
+            val naturalEnd = word.end + LONG_PAUSE_HOLD_MS
+            val end = if (nextStart != null) minOf(nextStart, naturalEnd) else naturalEnd
+            if (end <= word.start) continue
+
             result.put(
                 JSONObject()
                     .put("text", word.text)
-                    .put("start", start / 1000.0)
+                    .put("start", word.start / 1000.0)
                     .put("end", end / 1000.0)
             )
-            previousEnd = end
         }
         return result.toString()
     }
