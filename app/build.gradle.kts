@@ -33,6 +33,13 @@ android {
         }
     }
 
+    packaging {
+        jniLibs {
+            // Keep the executable ELF intact; it is launched as a process, not loaded as a library.
+            keepDebugSymbols += "**/libqjs.so"
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
