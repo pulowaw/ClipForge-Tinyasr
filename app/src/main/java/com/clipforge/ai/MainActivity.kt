@@ -134,7 +134,7 @@ class MainActivity : ComponentActivity() {
                 setPadding(dp(12), dp(8), dp(12), dp(8))
             })
         }
-        AlertDialog.Builder(this)
+        darkDialog()
             .setTitle("Предыдущее падение ClipForge")
             .setMessage("Нашёл запись аварии. Нажми «Поделиться логом» и отправь полученный текст сюда. Это покажет точную причину вылета.")
             .setView(body)
@@ -229,7 +229,7 @@ class MainActivity : ComponentActivity() {
         content.addView(stroke)
 
         template.setSelection(templates.indexOfFirst { it == "Классика" }.coerceAtLeast(0))
-        AlertDialog.Builder(this).setTitle("Стиль субтитров")
+        darkDialog().setTitle("Стиль субтитров")
             .setView(content)
             .setNeutralButton("Загрузить свой шрифт") { _, _ -> fontPicker.launch(arrayOf("font/ttf", "font/otf", "application/octet-stream")) }
             .setNegativeButton("Отмена", null)
@@ -279,7 +279,7 @@ class MainActivity : ComponentActivity() {
                 fields.add(edit); list.addView(edit)
             }
             scroll.addView(list)
-            val dialog = AlertDialog.Builder(this).setTitle("Проверь и исправь реплики")
+            val dialog = darkDialog().setTitle("Проверь и исправь реплики")
                 .setMessage("Изменения попадут в видео и SRT. Время каждой реплики сохранится.")
                 .setView(scroll)
                 .setNegativeButton("Оставить как есть") { _, _ -> if (continuation.isActive) continuation.resume(json) }
@@ -387,9 +387,30 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun spinnerAdapter(items: List<String>) = ArrayAdapter(
-        this, android.R.layout.simple_spinner_dropdown_item, items
-    )
+    private fun darkDialog() = AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+
+    private fun spinnerAdapter(items: List<String>) = object : ArrayAdapter<String>(
+        this, android.R.layout.simple_spinner_item, items
+    ) {
+        override fun getView(position: Int, convertView: View?, parent: android.view.ViewGroup): View {
+            return (super.getView(position, convertView, parent) as TextView).apply {
+                setTextColor(white)
+                textSize = 14f
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                background = rounded(Color.rgb(34, 40, 55), 10)
+            }
+        }
+        override fun getDropDownView(position: Int, convertView: View?, parent: android.view.ViewGroup): View {
+            return TextView(this@MainActivity).apply {
+                text = getItem(position)
+                setTextColor(white)
+                textSize = 14f
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(16), dp(13), dp(16), dp(13))
+                setBackgroundColor(if (position % 2 == 0) panel else Color.rgb(29, 35, 48))
+            }
+        }
+    }.also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
 
     private fun actionButton(text: String, action: () -> Unit) = TextView(this).apply {
         this.text = text; gravity = Gravity.CENTER; textSize = 16f
