@@ -18,7 +18,11 @@ object SubtitleSegmenter {
         val words = mutableListOf<Word>()
         for (i in 0 until source.length()) {
             val item = source.optJSONObject(i) ?: continue
-            val text = item.optString("text").trim()
+            // Short-form captions are cleaner without ASR punctuation. Remove punctuation
+            // from each timed word while preserving the original word timing.
+            val text = item.optString("text")
+                .replace(Regex("[\\p{Punct}«»„“”‘’…—–]+"), "")
+                .trim()
             val start = (item.optDouble("start", -1.0) * 1000.0).toLong().coerceAtLeast(0L)
             val end = (item.optDouble("end", -1.0) * 1000.0).toLong()
             if (text.isNotEmpty() && end > start) words.add(Word(text, start, end))
