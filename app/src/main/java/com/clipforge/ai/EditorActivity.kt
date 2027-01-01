@@ -1439,6 +1439,8 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
         active.forEach { block ->
             val style = block.style
             val label = TextView(this).apply {
+                // Do not let Android draw a new overlay at (0, 0) before its saved position is applied.
+                visibility = View.INVISIBLE
                 text = block.text
                 gravity = Gravity.CENTER
                 setTextColor(style.textColor)
@@ -1455,10 +1457,19 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
             subtitleLayer.addView(label, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.LEFT))
             label.post {
                 if (label.parent !== subtitleLayer || draggingTextId != null) return@post
-                positionOverlayLabel(label, style.horizontalPosition, style.verticalPosition)
-                if (subtitleLayer.width <= 0 || subtitleLayer.height <= 0) {
-                    subtitleLayer.post { repositionOverlayLabels() }
+                if (subtitleLayer.width <= 0 || subtitleLayer.height <= 0 || label.width <= 0 || label.height <= 0) {
+                    subtitleLayer.post {
+                        if (label.parent === subtitleLayer && draggingTextId == null &&
+                            subtitleLayer.width > 0 && subtitleLayer.height > 0 &&
+                            label.width > 0 && label.height > 0) {
+                            positionOverlayLabel(label, style.horizontalPosition, style.verticalPosition)
+                            label.visibility = View.VISIBLE
+                        }
+                    }
+                    return@post
                 }
+                positionOverlayLabel(label, style.horizontalPosition, style.verticalPosition)
+                label.visibility = View.VISIBLE
                 when (style.animation) {
                     "Снизу" -> { val endY = label.y; label.y += label.textSize; label.animate().y(endY).setDuration(260).start() }
                     "Слева" -> { val endX = label.x; label.x -= label.textSize; label.animate().x(endX).setDuration(260).start() }
