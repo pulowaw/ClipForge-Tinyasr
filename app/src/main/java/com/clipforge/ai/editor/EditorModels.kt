@@ -23,7 +23,10 @@ data class VideoClip(
     val muted: Boolean = false,
     val rotationDegrees: Int = 0,
     val flipHorizontal: Boolean = false,
-    val flipVertical: Boolean = false
+    val flipVertical: Boolean = false,
+    val transformScale: Float = 1f,
+    val transformOffsetX: Float = 0f,
+    val transformOffsetY: Float = 0f
 ) {
     val trimmedSourceDurationMs: Long
         get() = (trimEndMs - trimStartMs).coerceAtLeast(100L)
