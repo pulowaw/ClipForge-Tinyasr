@@ -21,6 +21,8 @@ import kotlinx.coroutines.withContext
 import dev.ffmpegkit_maintained.ytdlp.YtDlp
 import dev.ffmpegkit_maintained.ytdlp.YtDlpRequest
 import dev.ffmpegkit_maintained.ytdlp.DownloadProgressCallback
+import dev.ffmpegkit_maintained.ytdlp.LogCallback
+import com.chaquo.python.Python
 import org.json.JSONArray
 import java.io.File
 import kotlin.coroutines.resume
@@ -30,6 +32,7 @@ class MainActivity : ComponentActivity() {
     private var pendingCutPoints: LongArray? = null
     private var subtitleStyle = SubtitleStyle()
     private var customFontPath: String? = null
+    private var cookiesFile: File? = null
     private lateinit var status: TextView
     private lateinit var duration: EditText
     private lateinit var language: Spinner
@@ -85,6 +88,26 @@ class MainActivity : ComponentActivity() {
                 Toast.makeText(this, "Свой шрифт добавлен", Toast.LENGTH_SHORT).show()
             }.onFailure {
                 Toast.makeText(this, "Не удалось загрузить шрифт: ${it.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private val cookiesPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            runCatching {
+                val target = File(filesDir, "yt-dlp-cookies.txt")
+                contentResolver.openInputStream(uri).use { input ->
+                    requireNotNull(input) { "Не удалось открыть файл cookies" }.use { source ->
+                        target.outputStream().use { output -> source.copyTo(output) }
+                    }
+                }
+                val header = target.bufferedReader().use { it.readLine().orEmpty() }
+                require(header.contains("Netscape", ignoreCase = true) || header.startsWith("#"))
+                cookiesFile = target
+                Toast.makeText(this, "Cookies импортированы", Toast.LENGTH_SHORT).show()
+            }.onFailure {
+                cookiesFile = null
+                Toast.makeText(this, "Не удалось импортировать cookies.txt: ${it.message}", Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -214,6 +237,11 @@ class MainActivity : ComponentActivity() {
         content.addView(label("Ссылка на видео"))
         content.addView(link)
         content.addView(label("Загрузка одним готовым потоком — без FFmpeg и объединения дорожек."), marginTop(10))
+        val cookieButton = actionButton(
+            if (cookiesFile?.exists() == true) "✓ Cookies импортированы" else "Импортировать cookies.txt (необязательно)"
+        ) { cookiesPicker.launch(arrayOf("text/plain", "application/octet-stream", "*/*")) }
+        content.addView(cookieButton, marginTop(12))
+        content.addView(label("Cookies могут помочь сайтам, которые блокируют обычный загрузчик. Файл остаётся только на устройстве."), marginTop(6))
         darkDialog().setTitle("Загрузка видео").setView(content)
             .setNegativeButton("Отмена", null)
             .setPositiveButton("Продолжить") { _, _ ->
@@ -239,12 +267,15 @@ class MainActivity : ComponentActivity() {
         // "best" selects one already-muxed format containing both streams.
         val request = YtDlpRequest(url)
             .setOutputTemplate(output)
-            .addOption("-f", "best[height<=1080]/best")
-            // Avoid legacy android_vr: YouTube can return media URLs that fail with HTTP 403.
-            // Prefer current clients and retain an embeddable muxed fallback (no FFmpeg available).
-            .addOption("--extractor-args", "youtube:player_client=android,web_embedded,-android_vr")
+            // Keep a single muxed format: this app's downloader does not bundle FFmpeg.
+            .addOption("-f", "best")
             .addOption("--no-playlist")
             .addOption("--no-part")
+        // Do not force a YouTube player client: it can override yt-dlp's current
+        // client selection and make otherwise valid URLs fail. Cookies are optional.
+        cookiesFile?.takeIf { it.isFile && it.length() > 0L }?.let {
+            request.addOption("--cookies", it.absolutePath)
+        }
 
         val bar = ProgressBar(this).apply { isIndeterminate = true }
         val message = TextView(this).apply {
@@ -260,9 +291,29 @@ class MainActivity : ComponentActivity() {
             .setNegativeButton("Скрыть", null).create()
         dialog.show()
         lifecycleScope.launch {
+            val diagnosticLog = StringBuilder()
+            fun appendDiagnostic(level: String, line: String) {
+                synchronized(diagnosticLog) {
+                    if (diagnosticLog.length < 24000) {
+                        diagnosticLog.append("[").append(level).append("] ")
+                            .append(line).append("\n")
+                    }
+                }
+            }
             try {
                 val response = withContext(Dispatchers.IO) {
                     YtDlp.init(this@MainActivity)
+                    installYoutubeClientFallback()
+                    // yt-dlp needs both EJS challenge scripts and a real JS runtime.
+                    // QuickJS is bundled as an Android arm64 executable by CI.
+                    val jsRuntime = installYoutubeJsRuntime()
+                    request.addOption("--js-runtimes", "quickjs:${jsRuntime.absolutePath}")
+                    request.addOption("--remote-components", "ejs:github")
+                    val logCallback = object : LogCallback {
+                        override fun onLog(level: String, message: String) {
+                            appendDiagnostic(level, message)
+                        }
+                    }
                     val callback = object : DownloadProgressCallback {
                         override fun onProgressUpdate(progress: Float, etaInSeconds: Long, line: String) {
                             runOnUiThread {
@@ -272,7 +323,55 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     }
-                    YtDlp.executeAsync(request, callback).get()
+
+                    var firstFailure: Exception? = null
+                    val firstResponse = try {
+                        YtDlp.executeDebug(request, logCallback, callback).get()
+                    } catch (e: Exception) {
+                        firstFailure = e
+                        null
+                    }
+                    val failureText = buildString {
+                        synchronized(diagnosticLog) { append(diagnosticLog) }
+                        var current: Throwable? = firstFailure
+                        repeat(8) {
+                            if (current != null) {
+                                append("\n").append(current!!.javaClass.simpleName)
+                                    .append(": ").append(current!!.message.orEmpty())
+                                current = current!!.cause
+                            }
+                        }
+                        if (firstResponse != null && !firstResponse.isSuccess) {
+                            append("\\nexitCode=").append(firstResponse.exitCode)
+                        }
+                    }
+                    val youtubeHost = Uri.parse(url).host?.lowercase().orEmpty()
+                    val isYoutube = youtubeHost == "youtube.com" || youtubeHost.endsWith(".youtube.com") ||
+                        youtubeHost == "youtu.be"
+                    val formatsMissing = Regex(
+                        "Requested format is not available|No video formats found|Only images are available",
+                        RegexOption.IGNORE_CASE
+                    ).containsMatchIn(failureText)
+
+                    if (isYoutube && firstResponse?.isSuccess != true && formatsMissing) {
+                        appendDiagnostic("INFO", "Повтор YouTube: пробуем клиенты web_safari, mweb и android_vr (логика PeakCut).")
+                        outputDir.listFiles()?.filter { it.isFile && it.name.startsWith(outputPrefix) }
+                            ?.forEach { it.delete() }
+                        val fallbackRequest = YtDlpRequest(url)
+                            .setOutputTemplate(output)
+                            .addOption("-f", "best")
+                            .addOption("--no-playlist")
+                            .addOption("--no-part")
+                            .addOption("--js-runtimes", "quickjs:${jsRuntime.absolutePath}")
+                            .addOption("--remote-components", "ejs:github")
+                            .addOption("--clipforge-youtube-alternative-clients")
+                        cookiesFile?.takeIf { it.isFile && it.length() > 0L }?.let {
+                            fallbackRequest.addOption("--cookies", it.absolutePath)
+                        }
+                        YtDlp.executeDebug(fallbackRequest, logCallback, callback).get()
+                    } else {
+                        firstResponse ?: throw IllegalStateException("Первая попытка yt-dlp завершилась ошибкой без ответа.")
+                    }
                 }
                 check(response.isSuccess) {
                     "yt-dlp завершился с кодом ${response.exitCode}. Для этого видео сайт мог не предоставить готовый поток с видео и звуком."
@@ -288,10 +387,82 @@ class MainActivity : ComponentActivity() {
                 startActivity(editor)
             } catch (e: Exception) {
                 dialog.dismiss()
-                val reason = e.cause?.message ?: e.message ?: e.javaClass.simpleName
-                Toast.makeText(this@MainActivity, "Не удалось загрузить: $reason", Toast.LENGTH_LONG).show()
+                val reason = generateSequence<Throwable>(e) { it.cause }
+                    .take(8)
+                    .joinToString("\n\n") { error ->
+                        "${error.javaClass.simpleName}: ${error.message.orEmpty()}"
+                    }
+                    .ifBlank { e.javaClass.simpleName }
+                val log = synchronized(diagnosticLog) { diagnosticLog.toString() }
+                showDownloadError(
+                    if (log.isBlank()) reason
+                    else "$reason\n\n--- Диагностика yt-dlp ---\n$log"
+                )
             }
         }
+    }
+
+    /**
+     * Copies the bundled QuickJS executable to app-private storage so yt-dlp's
+     * subprocess runner can execute it. The EJS scripts themselves are fetched
+     * from the official yt-dlp/ejs GitHub repository by yt-dlp.
+     */
+    private fun installYoutubeJsRuntime(): File {
+        val runtime = File(filesDir, "clipforge-bin/qjs")
+        if (!runtime.isFile || runtime.length() == 0L) {
+            runtime.parentFile?.mkdirs()
+            assets.open("qjs").use { input ->
+                runtime.outputStream().use { output -> input.copyTo(output) }
+            }
+        }
+        check(runtime.setExecutable(true, true) || runtime.canExecute()) {
+            "Не удалось подготовить JavaScript-движок QuickJS"
+        }
+        return runtime
+    }
+
+    private fun installYoutubeClientFallback() {
+        val python = Python.getInstance()
+        val runner = python.getModule("ytdlp_runner")
+        val patch = """
+            if not globals().get("_clipforge_youtube_clients_patch"):
+                _clipforge_original_cli_to_opts = _cli_to_opts
+                def _clipforge_cli_to_opts(flags):
+                    opts = _clipforge_original_cli_to_opts(flags)
+                    if "--clipforge-youtube-alternative-clients" in flags:
+                        opts["extractor_args"] = {
+                            "youtube": {"player_client": ["web_safari", "mweb", "android_vr"]}
+                        }
+                    return opts
+                _cli_to_opts = _clipforge_cli_to_opts
+                _clipforge_youtube_clients_patch = True
+        """.trimIndent()
+        python.getBuiltins().callAttr("exec", patch, runner.get("__dict__"))
+    }
+
+    private fun showDownloadError(reason: String) {
+        val details = TextView(this).apply {
+            text = reason
+            textSize = 12f
+            setTextColor(white)
+            setTextIsSelectable(true)
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+        }
+        val scroll = ScrollView(this).apply {
+            addView(details)
+            isFillViewport = true
+        }
+        darkDialog()
+            .setTitle("Не удалось загрузить")
+            .setMessage("Полная ошибка ниже. Нажми «Копировать текст», затем вставь его сюда. Не отправляй cookies.txt.")
+            .setView(scroll)
+            .setPositiveButton("Копировать текст") { _, _ ->
+                val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("ClipForge download error", reason))
+                Toast.makeText(this, "Текст ошибки скопирован", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Закрыть", null)
+            .show()
     }
 
     private fun showSubtitleStyleEditor() {
