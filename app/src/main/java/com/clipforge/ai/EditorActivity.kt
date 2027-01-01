@@ -949,8 +949,7 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
     private fun generateAiSubtitles() {
         val clip = project.videoClips.firstOrNull() ?: return
         val languages = arrayOf("Русский", "English", "Українська")
-        darkDialog().setTitle("Язык распознавания")
-            .setItems(languages) { _, which ->
+        showLanguagePicker(languages) { which ->
                 val code = arrayOf("ru", "en", "uk")[which]
                 val progressDialog = AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
                     .setTitle("Создаю субтитры")
@@ -990,13 +989,59 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
                         Toast.makeText(this@EditorActivity, "Ошибка распознавания: ${e.message}", Toast.LENGTH_LONG).show()
                     } finally { progressDialog.dismiss() }
                 }
-            }.show()
+            }
+    }
+
+    private fun showLanguagePicker(languages: Array<String>, onSelected: (Int) -> Unit) {
+        val dialog = android.app.Dialog(this, android.R.style.Theme_Material_NoActionBar)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(18), dp(20), dp(18))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(Color.rgb(28, 30, 38))
+                cornerRadius = dp(22).toFloat()
+                setStroke(dp(1), Color.rgb(57, 61, 72))
+            }
+        }
+        root.addView(TextView(this).apply {
+            text = "Язык распознавания"
+            textSize = 21f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(colorWhite)
+            setPadding(dp(4), dp(4), dp(4), dp(12))
+        })
+        languages.forEachIndexed { index, language ->
+            root.addView(TextView(this).apply {
+                text = language
+                textSize = 17f
+                gravity = Gravity.CENTER_VERTICAL
+                setTextColor(colorWhite)
+                setPadding(dp(16), 0, dp(16), 0)
+                background = pillDrawable(Color.rgb(39, 42, 52), Color.rgb(58, 62, 74), 12)
+                setOnClickListener { dialog.dismiss(); onSelected(index) }
+            }, LinearLayout.LayoutParams(-1, dp(58)).apply { topMargin = dp(7) })
+        }
+        root.addView(TextView(this).apply {
+            text = "Отмена"
+            textSize = 14f
+            gravity = Gravity.CENTER
+            setTextColor(colorLime)
+            setPadding(0, dp(12), 0, dp(2))
+            setOnClickListener { dialog.dismiss() }
+        }, LinearLayout.LayoutParams(-1, dp(44)))
+        dialog.setContentView(root)
+        dialog.show()
+        dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
+        dialog.window?.setLayout(resources.displayMetrics.widthPixels - dp(48), -2)
     }
 
     private fun editSelectedSubtitleStyle() {
         val block = project.subtitleBlocks.firstOrNull { it.id == selection.id } ?: return
         val group = project.subtitleBlocks.filter { it.kind == block.kind }
-        CaptionStudio(this, block.text, block.style, group.size, block.kind == "text") { style, all ->
+        CaptionStudio(this, block.text, block.style, group.size, block.kind == "text", {
+            customFontTargetId = block.id
+            editorFontPicker.launch(arrayOf("font/ttf", "font/otf", "application/octet-stream"))
+        }) { style, all ->
             val updated = project.subtitleBlocks.map { item ->
                 if (item.id == block.id || (all && item.kind == block.kind)) {
                     item.copy(style = style.copy(horizontalPosition = item.style.horizontalPosition,
@@ -1438,7 +1483,7 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
         subtitleLayer.removeAllViews()
         active.forEach { block ->
             val style = block.style
-            val label = TextView(this).apply {
+            val label = OutlinedTextView(this).apply {
                 // Do not let Android draw a new overlay at (0, 0) before its saved position is applied.
                 visibility = View.INVISIBLE
                 text = formatCaptionText(block.text, style.textCase)
@@ -1449,7 +1494,8 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
                 typeface = StudioFonts.face(style)
                 setPadding(dp(10), dp(5), dp(10), dp(5))
                 background = if (style.backgroundEnabled) pillDrawable(style.backgroundColor, Color.TRANSPARENT, 8) else null
-                if (style.strokeEnabled) setShadowLayer(style.strokeWidth, 0f, 1f, style.strokeColor)
+                outlineColor = style.strokeColor
+                outlineWidthPx = if (style.strokeEnabled) style.strokeWidth * previewFrame.width / 720f else 0f
                 maxWidth = (previewFrame.width * 0.9f).toInt().coerceAtLeast(dp(120))
                 elevation = dp(4).toFloat()
             }
