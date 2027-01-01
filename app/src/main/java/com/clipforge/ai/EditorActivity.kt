@@ -1681,9 +1681,10 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
 
     private fun positionOverlayLabel(label: TextView, horizontal: Float, vertical: Float) {
         if (subtitleLayer.width <= 0 || subtitleLayer.height <= 0 || label.width <= 0 || label.height <= 0) return
-        val maxLeft = (subtitleLayer.width - label.width).coerceAtLeast(0)
         val maxTop = (subtitleLayer.height - label.height).coerceAtLeast(0)
-        label.x = (subtitleLayer.width * horizontal - label.width / 2f).coerceIn(0f, maxLeft.toFloat())
+        // Keep the anchor at the same X coordinate regardless of the current word width.
+        // TextView gravity centers each word around this fixed anchor.
+        label.x = subtitleLayer.width * horizontal - label.width / 2f
         label.y = (subtitleLayer.height * vertical - label.height / 2f).coerceIn(0f, maxTop.toFloat())
     }
 
