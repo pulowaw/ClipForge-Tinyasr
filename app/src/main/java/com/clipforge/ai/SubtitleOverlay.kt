@@ -39,12 +39,12 @@ class SubtitleOverlay(
         // Draw every active layer, not just the first one: regular text and subtitles
         // may overlap intentionally on separate timeline lanes.
         cues.filter { presentationTimeUs in it.startUs..it.endUs }.forEach { cue ->
-            drawCue(canvas, cue)
+            drawCue(canvas, cue, presentationTimeUs)
         }
         return bitmap
     }
 
-    private fun drawCue(canvas: Canvas, cue: Cue) {
+    private fun drawCue(canvas: Canvas, cue: Cue, presentationTimeUs: Long) {
         val style = cue.style
         val path = style.fontPath
         val typeface = if (!path.isNullOrBlank() && File(path).isFile) {
