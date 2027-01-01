@@ -5,6 +5,8 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.content.Context
+import android.widget.TextView
 import androidx.media3.common.util.Size
 import androidx.media3.effect.BitmapOverlay
 import org.json.JSONArray
@@ -90,6 +92,36 @@ class SubtitleOverlay(
                 ))
             }
             return SubtitleOverlay(cues, style)
+        }
+    }
+}
+
+
+/** TextView that draws a real stroke around glyphs, then fills them. */
+internal class OutlinedTextView(context: Context) : TextView(context) {
+    var outlineColor: Int = android.graphics.Color.BLACK
+    var outlineWidthPx: Float = 0f
+
+    override fun onDraw(canvas: Canvas) {
+        if (outlineWidthPx > 0f) {
+            val originalStyle = paint.style
+            val originalColor = currentTextColor
+            val originalWidth = paint.strokeWidth
+            val originalJoin = paint.strokeJoin
+            paint.style = Paint.Style.STROKE
+            paint.color = outlineColor
+            paint.strokeWidth = outlineWidthPx
+            paint.strokeJoin = Paint.Join.ROUND
+            super.onDraw(canvas)
+            paint.style = Paint.Style.FILL
+            paint.color = originalColor
+            super.onDraw(canvas)
+            paint.style = originalStyle
+            paint.color = originalColor
+            paint.strokeWidth = originalWidth
+            paint.strokeJoin = originalJoin
+        } else {
+            super.onDraw(canvas)
         }
     }
 }
