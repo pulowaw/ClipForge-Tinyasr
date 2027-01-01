@@ -128,20 +128,41 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
         val targetId = customFontTargetId
         customFontTargetId = null
         if (uri != null && targetId != null) {
+            var importedFile: java.io.File? = null
             runCatching {
-                val extension = if (contentResolver.getType(uri)?.contains("opentype") == true) ".otf" else ".ttf"
+                val displayName = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                    ?.use { cursor ->
+                        if (cursor.moveToFirst()) cursor.getString(0) else null
+                    }?.takeIf { it.isNotBlank() } ?: "CustomFont"
+                val namedExtension = displayName.substringAfterLast('.', "").lowercase()
+                val mime = contentResolver.getType(uri)?.lowercase().orEmpty()
+                val extension = when {
+                    namedExtension == "otf" || mime.contains("opentype") -> "otf"
+                    namedExtension == "ttf" || mime.contains("truetype") -> "ttf"
+                    else -> "ttf"
+                }
+                val safeName = displayName.substringBeforeLast('.', displayName)
+                    .replace(Regex("[^A-Za-z0-9А-Яа-я_-]"), "_")
+                    .trim('_').take(48).ifBlank { "CustomFont" }
                 val fontDir = java.io.File(filesDir, "fonts").apply { mkdirs() }
-                val target = java.io.File(fontDir, "clipforge-font-${System.currentTimeMillis()}$extension")
+                val target = java.io.File(fontDir, "${safeName}-${System.currentTimeMillis()}.$extension")
+                importedFile = target
                 contentResolver.openInputStream(uri).use { input ->
                     requireNotNull(input) { "Не удалось открыть файл шрифта" }.use { source ->
                         target.outputStream().use { output -> source.copyTo(output) }
                     }
                 }
-                Typeface.createFromFile(target)
-                val block = project.subtitleBlocks.firstOrNull { it.id == targetId } ?: return@runCatching
-                updateSubtitleStyle(block, block.style.copy(fontPath = target.absolutePath))
-                Toast.makeText(this, "Свой шрифт применён", Toast.LENGTH_SHORT).show()
+                val typeface = Typeface.createFromFile(target)
+                require(typeface != Typeface.DEFAULT || target.length() > 0L) { "Файл не распознан как шрифт TTF/OTF" }
+                val block = project.subtitleBlocks.firstOrNull { it.id == targetId }
+                    ?: error("Текстовый слой уже удалён")
+                updateSubtitleStyle(block, block.style.copy(
+                    fontPath = target.absolutePath,
+                    fontName = target.nameWithoutExtension
+                ))
+                Toast.makeText(this, "Шрифт «$safeName» добавлен и применён", Toast.LENGTH_SHORT).show()
             }.onFailure {
+                importedFile?.delete()
                 Toast.makeText(this, "Не удалось загрузить шрифт: ${it.message}", Toast.LENGTH_LONG).show()
             }
         }
@@ -1041,7 +1062,7 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
         val group = project.subtitleBlocks.filter { it.kind == block.kind }
         CaptionStudio(this, block.text, block.style, group.size, block.kind == "text", {
             customFontTargetId = block.id
-            editorFontPicker.launch(arrayOf("font/ttf", "font/otf", "application/octet-stream"))
+            editorFontPicker.launch(arrayOf("*/*"))
         }) { style, all ->
             val updated = project.subtitleBlocks.map { item ->
                 if (item.id == block.id || (all && item.kind == block.kind)) {
@@ -1744,7 +1765,7 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
                 addTool(if (block?.kind == "text") "✦ Стиль текста" else "✦ Стиль") { editSelectedSubtitleStyle() }
                 addTool("Положение") { editSelectedSubtitlePosition() }
                 addTool("Анимация") { editSelectedSubtitleAnimation() }
-                addTool("Свой шрифт") { customFontTargetId = block?.id; editorFontPicker.launch(arrayOf("font/ttf", "font/otf", "application/octet-stream")) }
+                addTool("Свой шрифт") { customFontTargetId = block?.id; editorFontPicker.launch(arrayOf("*/*")) }
                 addTool("Длительность") { showSubtitleDurationDialog() }
                 addTool("Дублировать") { duplicateSelectedSubtitle() }
                 addTool("Удалить") { deleteSelectedSubtitle() }
