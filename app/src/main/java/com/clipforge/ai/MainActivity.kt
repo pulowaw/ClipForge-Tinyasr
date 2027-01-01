@@ -433,17 +433,12 @@ class MainActivity : ComponentActivity() {
                     opts["remote_components"] = remote_components
                     if "--verbose" in flags:
                         opts["verbose"] = True
-                    # The old bundled yt-dlp (2026.06.09) defaulted to android_vr,
-                    # which YouTube began returning 403 for in August 2026. The current
-                    # yt-dlp release has updated clients; use visionos for anonymous
-                    # downloads to avoid stale android_vr/web_safari fallbacks.
-                    # Drop wrapper-injected desktop headers so each client sends its
-                    # own matching User-Agent to the video CDN.
+                    # Do not pin a single YouTube player client. Let current yt-dlp
+                    # choose its supported defaults (tv_samsung, visionos, etc.).
+                    # Pinning visionos alone can expose only HLS formats and make
+                    # the requested single-file "best" format unavailable.
                     opts.pop("http_headers", None)
-                    if not opts.get("cookiefile"):
-                        opts["extractor_args"] = {
-                            "youtube": {"player_client": ["visionos"]}
-                        }
+                    opts.pop("extractor_args", None)
                     return opts
                 _cli_to_opts = _clipforge_cli_to_opts
                 _clipforge_youtube_clients_patch = True
