@@ -78,7 +78,8 @@ class SubtitleOverlay(
                         strokeEnabled = obj.optBoolean("strokeEnabled", style.strokeEnabled),
                         strokeColor = obj.optInt("strokeColor", style.strokeColor),
                         strokeWidth = obj.optDouble("strokeWidth", style.strokeWidth.toDouble()).toFloat(),
-                        animation = obj.optString("animation", style.animation)
+                        animation = obj.optString("animation", style.animation),
+                        textCase = obj.optString("textCase", style.textCase)
                     )
                 } else style
                 cues.add(Cue(
