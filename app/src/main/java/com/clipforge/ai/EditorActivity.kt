@@ -1876,7 +1876,15 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
 
     private fun rotateSelectedVideo() {
         val clip = selectedVideoClip() ?: return
-        updateSelectedClipTransform(clip.copy(rotationDegrees = (clip.rotationDegrees + 90) % 360))
+        val updated = clip.copy(rotationDegrees = (clip.rotationDegrees + 90) % 360)
+        if (cropMode) {
+            updateSelectedClipTransform(updated)
+        } else {
+            commitProjectChange(
+                project.copy(videoClips = project.videoClips.map { if (it.id == clip.id) updated else it }),
+                seekMs = playheadMs
+            )
+        }
     }
 
 
