@@ -46,6 +46,7 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
     companion object {
         const val EXTRA_VIDEO_URI = "clipforge.video_uri"
         const val EXTRA_CUT_POINTS = "clipforge.cut_points"
+        const val EXTRA_PROJECT_ID = "clipforge.project_id"
     }
 
     // Palette: Dark studio + electric lime accents
@@ -59,6 +60,7 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
     private val colorDanger = Color.rgb(255, 92, 108)
 
     private var project = EditorProject()
+    private lateinit var projectStore: EditorProjectStore
     private val history = ProjectHistory()
     private var selection = TimelineSelection()
     private var playheadMs = 0L
@@ -175,15 +177,27 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
         window.statusBarColor = colorBg
         window.navigationBarColor = colorBg
 
-        val rawUri = intent.getStringExtra(EXTRA_VIDEO_URI) ?: run {
+        projectStore = EditorProjectStore(this)
+        val projectId = intent.getStringExtra(EXTRA_PROJECT_ID)
+        val restored = projectId?.let { projectStore.load(it) }
+        val rawUri = intent.getStringExtra(EXTRA_VIDEO_URI)
+        if (restored == null && rawUri == null) {
             finish()
             return
         }
 
         thumbnailCache = ThumbnailCache(this)
+        if (restored != null) project = restored
         setContentView(buildEditorUi())
         initPlayers()
-        loadInitialVideo(Uri.parse(rawUri))
+        if (restored != null) {
+            applyProjectToUiAndPlayer(0L, keepSelection = false)
+            if (project.videoClips.isNotEmpty()) {
+                Toast.makeText(this, "Проект открыт. Если исходник недоступен, выбери видео заново.", Toast.LENGTH_LONG).show()
+            }
+        } else {
+            loadInitialVideo(Uri.parse(rawUri!!))
+        }
     }
 
     override fun onStart() {
@@ -227,6 +241,7 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
             setBackgroundColor(colorSurface)
         }
         topBar.addView(iconTextButton("‹", 28f) { finish() }, LinearLayout.LayoutParams(dp(40), dp(40)))
+        topBar.addView(iconTextButton("▤", 17f) { showSavedProjects() }, LinearLayout.LayoutParams(dp(36), dp(36)))
 
         titleView = TextView(this).apply {
             text = project.title
@@ -526,6 +541,7 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
                 return@launch
             }
             project = project.copy(videoClips = listOf(clip))
+            projectStore.save(project)
             applyProjectToUiAndPlayer(seekMs = 0L, keepSelection = false)
         }
     }
@@ -609,6 +625,7 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
     private fun commitProjectChange(newProject: EditorProject, seekMs: Long = playheadMs, keepSelection: Boolean = true) {
         history.pushSnapshot(project)
         project = newProject
+        projectStore.save(project)
         applyProjectToUiAndPlayer(seekMs, keepSelection)
     }
 
@@ -1470,17 +1487,44 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
     private fun performUndo() {
         val prev = history.undo(project) ?: return
         project = prev
+        projectStore.save(project)
         applyProjectToUiAndPlayer(playheadMs.coerceIn(0L, project.totalDurationMs))
     }
 
     private fun performRedo() {
         val next = history.redo(project) ?: return
         project = next
+        projectStore.save(project)
         applyProjectToUiAndPlayer(playheadMs.coerceIn(0L, project.totalDurationMs))
+    }
+
+    private fun showSavedProjects() {
+        val saved = projectStore.list()
+        if (saved.isEmpty()) {
+            Toast.makeText(this, "Сохранённых проектов пока нет", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val labels = saved.map { item ->
+            val duration = item.totalDurationMs / 1000L
+            "${item.title}  ·  ${item.videoClips.size} видео  ·  ${duration / 60}:${(duration % 60).toString().padStart(2, '0')}"
+        }.toTypedArray()
+        darkDialog().setTitle("Мои проекты")
+            .setItems(labels) { _, which ->
+                val selected = saved[which]
+                val id = selected.videoClips.firstOrNull()?.id ?: selected.title.hashCode().toString()
+                projectStore.save(project)
+                project = selected
+                history.pushSnapshot(project)
+                applyProjectToUiAndPlayer(0L, keepSelection = false)
+                Toast.makeText(this, "Открыт проект: ${selected.title}", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Закрыть", null)
+            .show()
     }
 
     private fun openExportFlow() {
         if (project.videoClips.isEmpty()) return
+        projectStore.save(project)
         openEditorSplitDialog()
     }
 
