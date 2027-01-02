@@ -297,7 +297,10 @@ class MainActivity : ComponentActivity() {
                     val runtime = installYoutubeJsRuntime()
                     val flags = arrayOf(
                         "--no-js-runtimes", "--js-runtimes", "quickjs:${runtime.absolutePath}",
-                        "--remote-components", "ejs:github", "--verbose"
+                        "--remote-components", "ejs:github",
+                        "--force-ipv4", "--socket-timeout", "30",
+                        "--retries", "5", "--extractor-retries", "5",
+                        "--fragment-retries", "5", "--verbose"
                     )
                     val runner = Python.getInstance().getModule("ytdlp_runner")
                     val raw = runner.callAttr("get_formats", url, flags).toString()
@@ -397,6 +400,11 @@ class MainActivity : ComponentActivity() {
                             .addOption("-f", formatId)
                             .addOption("--no-playlist")
                             .addOption("--no-part")
+                            .addOption("--force-ipv4")
+                            .addOption("--socket-timeout", "30")
+                            .addOption("--retries", "5")
+                            .addOption("--extractor-retries", "5")
+                            .addOption("--fragment-retries", "5")
                             .addOption("--no-js-runtimes")
                             .addOption("--js-runtimes", "quickjs:${runtime.absolutePath}")
                             .addOption("--remote-components", "ejs:github")
@@ -476,6 +484,12 @@ class MainActivity : ComponentActivity() {
             .addOption("-f", formatSelector)
             .addOption("--no-playlist")
             .addOption("--no-part")
+            // Prefer IPv4 on mobile networks and retry transient DNS/API failures.
+            .addOption("--force-ipv4")
+            .addOption("--socket-timeout", "30")
+            .addOption("--retries", "5")
+            .addOption("--extractor-retries", "5")
+            .addOption("--fragment-retries", "5")
         // Do not force a YouTube player client: it can override yt-dlp's current
         // client selection and make otherwise valid URLs fail. Cookies are optional.
         cookiesFile?.takeIf { it.isFile && it.length() > 0L }?.let {
