@@ -8,6 +8,14 @@ import android.provider.MediaStore
 import java.io.File
 
 class PublicMediaExporter(private val context: Context) {
+    fun publishVideo(file: File): Uri {
+        check(file.isFile && file.length() > 0L) { "Файл видео не создан: ${file.name}" }
+        check(Build.VERSION.SDK_INT >= 29) {
+            "Для сохранения в общую папку Movies/ClipForge требуется Android 10 или новее"
+        }
+        return copyToMediaStore(file, "video/mp4", MediaStore.Video.Media.EXTERNAL_CONTENT_URI)
+    }
+
     fun publish(videos: List<File>, subtitles: List<File>): Pair<Int, Int> {
         check(Build.VERSION.SDK_INT >= 29) {
             "Для сохранения в общую папку Movies/ClipForge требуется Android 10 или новее"
@@ -27,7 +35,7 @@ class PublicMediaExporter(private val context: Context) {
         return videoCount to subtitleCount
     }
 
-    private fun copyToMediaStore(file: File, mime: String, collection: Uri) {
+    private fun copyToMediaStore(file: File, mime: String, collection: Uri): Uri {
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, file.name)
             put(MediaStore.MediaColumns.MIME_TYPE, mime)
@@ -44,6 +52,7 @@ class PublicMediaExporter(private val context: Context) {
             check(size > 0L) { "Проверка сохранённого файла не пройдена: ${file.name}" }
             val ready = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
             resolver.update(uri, ready, null, null)
+            return uri
         } catch (e: Exception) {
             resolver.delete(uri, null, null)
             throw e
