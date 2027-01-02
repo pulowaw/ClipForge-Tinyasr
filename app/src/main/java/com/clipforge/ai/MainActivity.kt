@@ -444,7 +444,7 @@ class MainActivity : ComponentActivity() {
             return
         }
 
-        var selectedIndex = -1
+        lateinit var audioDialog: AlertDialog
         val rows = mutableListOf<LinearLayout>()
         val applyButtons = mutableListOf<TextView>()
         val list = LinearLayout(this).apply {
@@ -483,8 +483,8 @@ class MainActivity : ComponentActivity() {
                 setPadding(dp(4), dp(8), dp(8), dp(8))
             }
             val apply = actionButton("Применить") {
-                selectedIndex = index
-                refreshSelection()
+                audioDialog.dismiss()
+                startYoutubeQualityDownload(url, format, audio)
             }.apply {
                 textSize = 12f
                 minHeight = dp(42)
@@ -502,18 +502,11 @@ class MainActivity : ComponentActivity() {
             addView(list)
             isFillViewport = true
         }
-        darkDialog().setTitle("Выбор аудиодорожки")
-            .setMessage("Справа нажми «Применить» напротив нужного языка.")
+        audioDialog = darkDialog().setTitle("Выбор аудиодорожки")
+            .setMessage("Справа нажми «Применить» напротив нужного языка — загрузка начнётся сразу.")
             .setView(scroll)
-            .setPositiveButton("Скачать видео") { _, _ ->
-                if (selectedIndex >= 0) {
-                    startYoutubeQualityDownload(url, format, ordered[selectedIndex])
-                } else {
-                    Toast.makeText(this, "Сначала нажми «Применить» у нужной аудиодорожки", Toast.LENGTH_LONG).show()
-                    showYoutubeAudioPicker(url, format, audioFormats)
-                }
-            }
-            .setNegativeButton("Отмена", null).show()
+            .setNegativeButton("Отмена", null).create()
+        audioDialog.show()
     }
 
     private fun startYoutubeQualityDownload(url: String, format: YoutubeFormat, audio: YoutubeAudio) {
