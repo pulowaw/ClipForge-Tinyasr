@@ -445,24 +445,9 @@ class MainActivity : ComponentActivity() {
         }
 
         lateinit var audioDialog: AlertDialog
-        val rows = mutableListOf<LinearLayout>()
-        val applyButtons = mutableListOf<TextView>()
         val list = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(8), dp(16), dp(8))
-        }
-        fun rowBackground(selected: Boolean) = GradientDrawable().apply {
-            setColor(if (selected) Color.rgb(45, 64, 39) else Color.rgb(27, 34, 47))
-            cornerRadius = dp(14).toFloat()
-            setStroke(dp(1), if (selected) accent else Color.rgb(58, 68, 84))
-        }
-        fun refreshSelection() {
-            rows.forEachIndexed { index, row ->
-                val selected = index == selectedIndex
-                row.background = rowBackground(selected)
-                applyButtons[index].text = if (selected) "✓ Выбрано" else "Применить"
-                applyButtons[index].setTextColor(if (selected) accent else white)
-            }
         }
         ordered.forEachIndexed { index, audio ->
             val mb = if (audio.sizeBytes > 0) " • ${if (audio.sizeEstimated) "≈" else ""}${String.format(java.util.Locale.US, "%.0f", audio.sizeBytes / 1024.0 / 1024.0)} МБ" else ""
@@ -473,7 +458,7 @@ class MainActivity : ComponentActivity() {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(12), dp(8), dp(8), dp(8))
-                background = rowBackground(false)
+                background = rounded(Color.rgb(27, 34, 47), 14)
             }
             val info = TextView(this).apply {
                 text = title
@@ -490,8 +475,7 @@ class MainActivity : ComponentActivity() {
                 minHeight = dp(42)
                 setPadding(dp(10), dp(8), dp(10), dp(8))
             }
-            rows.add(row)
-            applyButtons.add(apply)
+            // Each Apply button immediately starts the selected video/audio download.
             row.addView(info, LinearLayout.LayoutParams(0, -2, 1f))
             row.addView(apply, LinearLayout.LayoutParams(-2, -2))
             list.addView(row, LinearLayout.LayoutParams(-1, -2).apply {
