@@ -249,11 +249,106 @@ class MainActivity : ComponentActivity() {
                 val url = link.text.toString().trim()
                 if (!url.startsWith("https://") && !url.startsWith("http://")) {
                     Toast.makeText(this, "Вставь корректную ссылку", Toast.LENGTH_SHORT).show()
+                } else if (isYouTubeUrl(url)) {
+                    loadYoutubeFormatsAndChoose(url)
                 } else startLinkDownload(url, 0)
             }.show()
     }
 
-    private fun startLinkDownload(url: String, languageIndex: Int) {
+    private fun isYouTubeUrl(url: String): Boolean {
+        val host = runCatching { Uri.parse(url).host.orEmpty().lowercase() }.getOrDefault("")
+        return host == "youtu.be" || host == "youtube.com" ||
+            host.endsWith(".youtube.com") || host == "youtube-nocookie.com" ||
+            host.endsWith(".youtube-nocookie.com")
+    }
+
+    private data class YoutubeFormat(
+        val id: String,
+        val height: Int,
+        val width: Int,
+        val ext: String,
+        val fps: Double,
+        val bitrate: Double,
+        val sizeBytes: Long
+    )
+
+    private fun loadYoutubeFormatsAndChoose(url: String) {
+        val loading = ProgressBar(this).apply { isIndeterminate = true }
+        val message = label("Получаю список качеств, доступных именно для этого видео…")
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(12), dp(20), dp(12))
+            addView(message)
+            addView(loading)
+        }
+        val dialog = darkDialog().setTitle("Проверка качества").setView(content)
+            .setNegativeButton("Отмена", null).create()
+        dialog.show()
+        lifecycleScope.launch {
+            try {
+                val formats = withContext(Dispatchers.IO) {
+                    YtDlp.init(this@MainActivity)
+                    installYoutubeClientFallback()
+                    val runtime = installYoutubeJsRuntime()
+                    val flags = arrayOf(
+                        "--no-js-runtimes", "--js-runtimes", "quickjs:${runtime.absolutePath}",
+                        "--remote-components", "ejs:github", "--verbose"
+                    )
+                    val runner = Python.getInstance().getModule("ytdlp_runner")
+                    val raw = runner.callAttr("get_formats", url, flags).toString()
+                    val json = JSONArray(raw)
+                    val found = mutableListOf<YoutubeFormat>()
+                    for (i in 0 until json.length()) {
+                        val item = json.getJSONObject(i)
+                        found += YoutubeFormat(
+                            id = item.optString("format_id"),
+                            height = item.optInt("height", 0),
+                            width = item.optInt("width", 0),
+                            ext = item.optString("ext", "video"),
+                            fps = item.optDouble("fps", 0.0),
+                            bitrate = item.optDouble("tbr", 0.0),
+                            sizeBytes = item.optLong("filesize", item.optLong("filesize_approx", 0L))
+                        )
+                    }
+                    // One representative muxed format per resolution: highest bitrate first.
+                    found.filter { it.id.isNotBlank() && it.height > 0 }
+                        .groupBy { it.height }
+                        .values.map { group -> group.maxBy { it.bitrate } }
+                        .sortedByDescending { it.height }
+                }
+                dialog.dismiss()
+                if (formats.isEmpty()) {
+                    darkDialog().setTitle("Нет готовых потоков")
+                        .setMessage("Для этого видео YouTube не отдал готовый поток с видео и звуком. Раздельные дорожки пока нельзя объединить в этой версии.")
+                        .setPositiveButton("Понятно", null).show()
+                    return@launch
+                }
+                val options = mutableListOf("Лучшее доступное качество (автоматически)")
+                options += formats.map { format ->
+                    val resolution = if (format.width > 0) "${format.width}×${format.height}" else "${format.height}p"
+                    val fps = if (format.fps > 0) " • ${format.fps.toInt()} FPS" else ""
+                    val size = if (format.sizeBytes > 0L) {
+                        val mb = format.sizeBytes / 1024.0 / 1024.0
+                        " • ~${String.format(java.util.Locale.US, "%.0f", mb)} МБ"
+                    } else ""
+                    "${resolution} • ${format.ext.uppercase()}$fps$size"
+                }
+                val ids = listOf("best") + formats.map { it.id }
+                darkDialog().setTitle("Выбери качество")
+                    .setItems(options.toTypedArray()) { _, which ->
+                        startLinkDownload(url, 0, ids[which])
+                    }
+                    .setNegativeButton("Отмена", null).show()
+            } catch (e: Exception) {
+                dialog.dismiss()
+                val reason = generateSequence<Throwable>(e) { it.cause }.take(5)
+                    .joinToString("\n") { "${it.javaClass.simpleName}: ${it.message.orEmpty()}" }
+                showDownloadError("Не удалось получить список качеств.\n\n$reason")
+            }
+        }
+    }
+
+    private fun startLinkDownload(url: String, languageIndex: Int, formatSelector: String = "best") {
         val outputDir = File(getExternalFilesDir("Movies") ?: filesDir, "ClipForgeDownloads")
         if (!outputDir.exists() && !outputDir.mkdirs()) {
             Toast.makeText(this, "Не удалось создать папку загрузок", Toast.LENGTH_LONG).show()
@@ -269,7 +364,7 @@ class MainActivity : ComponentActivity() {
         val request = YtDlpRequest(url)
             .setOutputTemplate(output)
             // Keep a single muxed format: this app's downloader does not bundle FFmpeg.
-            .addOption("-f", "best")
+            .addOption("-f", formatSelector)
             .addOption("--no-playlist")
             .addOption("--no-part")
         // Do not force a YouTube player client: it can override yt-dlp's current
@@ -442,6 +537,33 @@ class MainActivity : ComponentActivity() {
                     return opts
                 _cli_to_opts = _clipforge_cli_to_opts
                 _clipforge_youtube_clients_patch = True
+
+            def _clipforge_get_formats(url, flags):
+                import json
+                opts = _cli_to_opts(list(flags or []))
+                opts["skip_download"] = True
+                opts["quiet"] = True
+                opts["no_warnings"] = False
+                with yt_dlp.YoutubeDL(opts) as ydl:
+                    info = ydl.extract_info(url, download=False)
+                result = []
+                for item in (info or {}).get("formats", []):
+                    if item.get("vcodec") == "none" or item.get("acodec") == "none":
+                        continue
+                    if not item.get("height"):
+                        continue
+                    result.append({
+                        "format_id": str(item.get("format_id", "")),
+                        "height": int(item.get("height") or 0),
+                        "width": int(item.get("width") or 0),
+                        "ext": str(item.get("ext") or ""),
+                        "fps": float(item.get("fps") or 0),
+                        "tbr": float(item.get("tbr") or 0),
+                        "filesize": int(item.get("filesize") or 0),
+                        "filesize_approx": int(item.get("filesize_approx") or 0)
+                    })
+                return json.dumps(result)
+            get_formats = _clipforge_get_formats
         """.trimIndent()
         python.getBuiltins().callAttr("exec", patch, runner.get("__dict__"))
     }
