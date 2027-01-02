@@ -77,3 +77,5 @@ jobs:
           name: ClipForge-AI-debug
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+
+# Rebuild after the YouTube audio-track picker update.
