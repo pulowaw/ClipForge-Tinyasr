@@ -31,6 +31,7 @@ class VideoSplitter(private val context: Context) {
         subtitleStyle: SubtitleStyle = SubtitleStyle(),
         partsCount: Int? = null,
         aspectRatio: Float? = null,
+        fillCanvas: Boolean = false,
         onProgress: (Int, Int) -> Unit = { _, _ -> }
     ): List<File> = withContext(Dispatchers.IO) {
 
@@ -89,7 +90,8 @@ class VideoSplitter(private val context: Context) {
                 output,
                 subtitlesJson,
                 subtitleStyle,
-                aspectRatio
+                aspectRatio,
+                fillCanvas
             )
             check(output.isFile && output.length() > 0L) {
                 "Экспорт фрагмента ${index + 1} завершился без корректного файла"
@@ -109,6 +111,7 @@ class VideoSplitter(private val context: Context) {
         subtitlesJson: String? = null,
         subtitleStyle: SubtitleStyle = SubtitleStyle(),
         aspectRatio: Float? = null,
+        fillCanvas: Boolean = false,
         onProgress: (Int, Int) -> Unit = { _, _ -> }
     ): List<File> = withContext(Dispatchers.IO) {
         val retriever = MediaMetadataRetriever()
@@ -131,7 +134,7 @@ class VideoSplitter(private val context: Context) {
             val startMs = boundaries[index]
             val endMs = boundaries[index + 1]
             val output = File(outputDir, "clip_${batch}_${(index + 1).toString().padStart(3, '0')}.mp4")
-            exportSegment(uri, startMs, endMs, output, subtitlesJson, subtitleStyle, aspectRatio)
+            exportSegment(uri, startMs, endMs, output, subtitlesJson, subtitleStyle, aspectRatio, fillCanvas)
             check(output.isFile && output.length() > 0L) {
                 "Экспорт фрагмента ${index + 1} завершился без корректного файла"
             }
@@ -148,7 +151,8 @@ class VideoSplitter(private val context: Context) {
         output: File,
         subtitlesJson: String?,
         subtitleStyle: SubtitleStyle,
-        aspectRatio: Float?
+        aspectRatio: Float?,
+        fillCanvas: Boolean
     ) = withContext(Dispatchers.Main) {
 
         suspendCancellableCoroutine<Unit> { continuation ->
@@ -169,7 +173,8 @@ class VideoSplitter(private val context: Context) {
                 effects.add(
                     Presentation.createForAspectRatio(
                         aspectRatio,
-                        Presentation.LAYOUT_SCALE_TO_FIT
+                        if (fillCanvas) Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP
+                        else Presentation.LAYOUT_SCALE_TO_FIT
                     )
                 )
             }
