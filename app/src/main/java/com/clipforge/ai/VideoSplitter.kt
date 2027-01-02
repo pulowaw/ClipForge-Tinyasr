@@ -30,6 +30,7 @@ class VideoSplitter(private val context: Context) {
         subtitlesJson: String? = null,
         subtitleStyle: SubtitleStyle = SubtitleStyle(),
         partsCount: Int? = null,
+        aspectRatio: Float? = null,
         onProgress: (Int, Int) -> Unit = { _, _ -> }
     ): List<File> = withContext(Dispatchers.IO) {
 
@@ -87,7 +88,8 @@ class VideoSplitter(private val context: Context) {
                 endMs,
                 output,
                 subtitlesJson,
-                subtitleStyle
+                subtitleStyle,
+                aspectRatio
             )
             check(output.isFile && output.length() > 0L) {
                 "Экспорт фрагмента ${index + 1} завершился без корректного файла"
@@ -106,6 +108,7 @@ class VideoSplitter(private val context: Context) {
         cutPointsMs: List<Long>,
         subtitlesJson: String? = null,
         subtitleStyle: SubtitleStyle = SubtitleStyle(),
+        aspectRatio: Float? = null,
         onProgress: (Int, Int) -> Unit = { _, _ -> }
     ): List<File> = withContext(Dispatchers.IO) {
         val retriever = MediaMetadataRetriever()
@@ -128,7 +131,7 @@ class VideoSplitter(private val context: Context) {
             val startMs = boundaries[index]
             val endMs = boundaries[index + 1]
             val output = File(outputDir, "clip_${batch}_${(index + 1).toString().padStart(3, '0')}.mp4")
-            exportSegment(uri, startMs, endMs, output, subtitlesJson, subtitleStyle)
+            exportSegment(uri, startMs, endMs, output, subtitlesJson, subtitleStyle, aspectRatio)
             check(output.isFile && output.length() > 0L) {
                 "Экспорт фрагмента ${index + 1} завершился без корректного файла"
             }
@@ -144,7 +147,8 @@ class VideoSplitter(private val context: Context) {
         endMs: Long,
         output: File,
         subtitlesJson: String?,
-        subtitleStyle: SubtitleStyle
+        subtitleStyle: SubtitleStyle,
+        aspectRatio: Float?
     ) = withContext(Dispatchers.Main) {
 
         suspendCancellableCoroutine<Unit> { continuation ->
@@ -161,12 +165,14 @@ class VideoSplitter(private val context: Context) {
 
             val effects = mutableListOf<androidx.media3.common.Effect>()
 
-            effects.add(
-                Presentation.createForAspectRatio(
-                    9f / 16f,
-                    Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP
+            if (aspectRatio != null && aspectRatio > 0f) {
+                effects.add(
+                    Presentation.createForAspectRatio(
+                        aspectRatio,
+                        Presentation.LAYOUT_SCALE_TO_FIT
+                    )
                 )
-            )
+            }
 
             if (!subtitlesJson.isNullOrBlank()) {
                 val overlay = SubtitleOverlay.fromJson(
@@ -205,7 +211,7 @@ class VideoSplitter(private val context: Context) {
                 ) {
                     output.delete()
                     if (continuation.isActive) {
-                        continuation.resumeWithException(exportException)
+                        continuation.resumeWithException(IllegalStateException("Media3 export failed: " + exportException.errorCodeName + " (" + exportException.errorCode + "): " + exportException.message, exportException))
                     }
                 }
             }
