@@ -391,6 +391,7 @@ class MainActivity : ComponentActivity() {
                     .setNegativeButton("Отмена", null).show()
             } catch (e: Exception) {
                 dialog.dismiss()
+                cancelDownloadNotification("Ошибка загрузки")
                 val reason = generateSequence<Throwable>(e) { it.cause }.take(5)
                     .joinToString("\n") { "${it.javaClass.simpleName}: ${it.message.orEmpty()}" }
                 showDownloadError("Не удалось получить список качеств.\n\n$reason")
@@ -440,7 +441,7 @@ class MainActivity : ComponentActivity() {
                             .addOption("--no-playlist")
                             .addOption("--no-part")
                             .addOption("--force-ipv4")
-                            .addOption("--proxy", if (isHappSocksAvailable()) "socks5://127.0.0.1:10808" else "")
+
                             .addOption("--socket-timeout", "30")
                             .addOption("--retries", "5")
                             .addOption("--extractor-retries", "5")
@@ -448,6 +449,7 @@ class MainActivity : ComponentActivity() {
                             .addOption("--no-js-runtimes")
                             .addOption("--js-runtimes", "quickjs:${runtime.absolutePath}")
                             .addOption("--remote-components", "ejs:github")
+                        if (isHappSocksAvailable()) request.addOption("--proxy", "socks5://127.0.0.1:10808")
                         cookiesFile?.takeIf { it.isFile && it.length() > 0L }?.let {
                             request.addOption("--cookies", it.absolutePath)
                         }
@@ -460,6 +462,7 @@ class MainActivity : ComponentActivity() {
                                     bar.isIndeterminate = false
                                     bar.progress = progress.toInt().coerceIn(0, 100)
                                     message.text = "Загрузка потока: ${progress.toInt()}%"
+                                updateDownloadNotification(progress.toInt(), "Загружаю видеопоток", true)
                                 }
                             }
                         }
@@ -467,7 +470,10 @@ class MainActivity : ComponentActivity() {
                         check(response.isSuccess) { "Не удалось скачать поток $formatId (код ${response.exitCode})" }
                     }
                     downloadFormat(format.id, videoTemplate)
-                    runOnUiThread { message.text = "Видео загружено. Скачиваю звук…" }
+                    runOnUiThread {
+                        message.text = "Видео загружено. Скачиваю звук…"
+                        updateDownloadNotification(0, "Скачиваю звуковую дорожку", true)
+                    }
                     downloadFormat(format.audioFormatId, audioTemplate)
                     val video = outputDir.listFiles()?.firstOrNull {
                         it.name.startsWith("$prefix.video.") && it.length() > 0L
@@ -475,7 +481,10 @@ class MainActivity : ComponentActivity() {
                     val audio = outputDir.listFiles()?.firstOrNull {
                         it.name.startsWith("$prefix.audio.") && it.length() > 0L
                     } ?: error("Загруженный аудиопоток не найден")
-                    runOnUiThread { message.text = "Объединяю видео и звук…" }
+                    runOnUiThread {
+                        message.text = "Объединяю видео и звук…"
+                        updateDownloadNotification(99, "Объединяю видео и звук", true)
+                    }
                     val command = "-y -i ${quoteFfmpeg(video.absolutePath)} -i ${quoteFfmpeg(audio.absolutePath)} -map 0:v:0 -map 1:a:0 -c copy -movflags +faststart ${quoteFfmpeg(finalFile.absolutePath)}"
                     val session = FFmpegKit.execute(command)
                     check(ReturnCode.isSuccess(session.returnCode)) {
@@ -489,6 +498,7 @@ class MainActivity : ComponentActivity() {
                     PublicMediaExporter(this@MainActivity).publishVideo(downloaded).also { downloaded.delete() }
                 }
                 dialog.dismiss()
+                completeDownloadNotification("Видео сохранено в Movies/ClipForge")
                 Toast.makeText(this@MainActivity, "Сохранено: Movies/ClipForge", Toast.LENGTH_LONG).show()
                 val editor = android.content.Intent(this@MainActivity, EditorActivity::class.java).apply {
                     putExtra(EditorActivity.EXTRA_VIDEO_URI, publicUri.toString())
@@ -622,6 +632,7 @@ class MainActivity : ComponentActivity() {
                                 bar.isIndeterminate = false
                                 bar.progress = progress.toInt().coerceIn(0, 100)
                                 message.text = "Загрузка: ${progress.toInt()}% • осталось ~${etaInSeconds}с"
+                                updateDownloadNotification(progress.toInt(), "Загружаю видео • осталось ~${etaInSeconds}с", true)
                             }
                         }
                     }
