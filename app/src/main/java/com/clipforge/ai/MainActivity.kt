@@ -506,6 +506,7 @@ class MainActivity : ComponentActivity() {
                 startActivity(editor)
             } catch (e: Exception) {
                 dialog.dismiss()
+                cancelDownloadNotification("Ошибка загрузки")
                 val reason = generateSequence<Throwable>(e) { it.cause }.take(8)
                     .joinToString("\n\n") { "${it.javaClass.simpleName}: ${it.message.orEmpty()}" }
                 showDownloadError(reason)
@@ -658,6 +659,7 @@ class MainActivity : ComponentActivity() {
                     PublicMediaExporter(this@MainActivity).publishVideo(downloaded).also { downloaded.delete() }
                 }
                 dialog.dismiss()
+                completeDownloadNotification("Видео сохранено в Movies/ClipForge")
                 Toast.makeText(this@MainActivity, "Сохранено: Movies/ClipForge", Toast.LENGTH_LONG).show()
                 val editor = android.content.Intent(this@MainActivity, EditorActivity::class.java).apply {
                     putExtra(EditorActivity.EXTRA_VIDEO_URI, publicUri.toString())
