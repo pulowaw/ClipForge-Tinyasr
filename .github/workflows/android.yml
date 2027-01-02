@@ -3,7 +3,7 @@ name: Build ClipForge AI
 
 on:
   push:
-    branches: [main, feature/editor-ui-export, feature/downloader-cookies-fallback, fix/youtube-quickjs-runtime, fix/quickjs-native-library-path, fix/quickjs-ng-runtime, fix/youtube-yt-dlp-2026-12-12, fix/youtube-remove-forced-visionos, feature/youtube-quality-picker-v151, fix/youtube-direct-network-retries-v153, fix/youtube-happ-socks-proxy-v154, fix/ffmpeg-smartexception-download-ui-v155]
+    branches: [main, feature/editor-ui-export, feature/downloader-cookies-fallback, fix/youtube-quickjs-runtime, fix/quickjs-native-library-path, fix/quickjs-ng-runtime, fix/youtube-yt-dlp-2026-12-12, fix/youtube-remove-forced-visionos, feature/youtube-quality-picker-v151, fix/youtube-direct-network-retries-v153, fix/youtube-happ-socks-proxy-v154, fix/ffmpeg-smartexception-download-ui-v155, feature/audio-picker-polished-ui-v157]
   workflow_dispatch:
 
 jobs:
