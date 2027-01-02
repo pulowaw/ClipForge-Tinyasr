@@ -80,6 +80,7 @@ data class ClipLocation(
 )
 
 data class EditorProject(
+    val id: String = UUID.randomUUID().toString(),
     val title: String = "Проект 01",
     val aspectRatio: AspectRatioPreset = AspectRatioPreset.RATIO_9_16,
     val videoClips: List<VideoClip> = emptyList(),
