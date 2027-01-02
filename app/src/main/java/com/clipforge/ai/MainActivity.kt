@@ -444,8 +444,9 @@ class MainActivity : ComponentActivity() {
             return
         }
 
-        var selectedIndex = 0
+        var selectedIndex = -1
         val rows = mutableListOf<TextView>()
+        val applyButtons = mutableListOf<TextView>()
         val list = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(8), dp(16), dp(8))
@@ -460,7 +461,8 @@ class MainActivity : ComponentActivity() {
                 val selected = index == selectedIndex
                 row.background = rowBackground(selected)
                 row.setTextColor(if (selected) accent else white)
-                row.text = (if (selected) "✓  " else "") + row.tag.toString()
+                applyButtons[index].text = if (selected) "✓ Выбрано" else "Применить"
+                applyButtons[index].setTextColor(if (selected) accent else white)
             }
         }
         ordered.forEachIndexed { index, audio ->
@@ -468,36 +470,49 @@ class MainActivity : ComponentActivity() {
             val rate = if (audio.bitrate > 0) " • ${audio.bitrate.toInt()} кбит/с" else ""
             val note = audio.note.takeIf { it.isNotBlank() && !it.equals(audio.language, true) }?.let { " • $it" } ?: ""
             val title = "${languageName(audio.language)}$note\n${audio.ext.uppercase()}$rate$mb"
-            val row = TextView(this).apply {
-                tag = title
-                text = title
-                textSize = 14f
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                minHeight = dp(64)
-                setPadding(dp(16), dp(12), dp(16), dp(12))
-                background = rowBackground(index == 0)
-                isClickable = true
-                isFocusable = true
-                setOnClickListener {
-                    selectedIndex = index
-                    refreshSelection()
-                }
+                setPadding(dp(12), dp(8), dp(8), dp(8))
+                background = rowBackground(false)
+            }
+            val info = TextView(this).apply {
+                text = title
+                textSize = 13f
+                gravity = Gravity.CENTER_VERTICAL
+                setTextColor(white)
+                setPadding(dp(4), dp(8), dp(8), dp(8))
+            }
+            val apply = actionButton("Применить") {
+                selectedIndex = index
+                refreshSelection()
+            }.apply {
+                textSize = 12f
+                minHeight = dp(42)
+                setPadding(dp(10), dp(8), dp(10), dp(8))
             }
             rows.add(row)
+            applyButtons.add(apply)
+            row.addView(info, LinearLayout.LayoutParams(0, -2, 1f))
+            row.addView(apply, LinearLayout.LayoutParams(-2, -2))
             list.addView(row, LinearLayout.LayoutParams(-1, -2).apply {
                 bottomMargin = dp(8)
             })
         }
-        refreshSelection()
         val scroll = ScrollView(this).apply {
             addView(list)
             isFillViewport = true
         }
         darkDialog().setTitle("Выбор аудиодорожки")
-            .setMessage("Нажми на нужный язык — выбранная строка подсветится.")
+            .setMessage("Справа нажми «Применить» напротив нужного языка.")
             .setView(scroll)
             .setPositiveButton("Скачать видео") { _, _ ->
-                startYoutubeQualityDownload(url, format, ordered[selectedIndex])
+                if (selectedIndex >= 0) {
+                    startYoutubeQualityDownload(url, format, ordered[selectedIndex])
+                } else {
+                    Toast.makeText(this, "Сначала нажми «Применить» у нужной аудиодорожки", Toast.LENGTH_LONG).show()
+                    showYoutubeAudioPicker(url, format, audioFormats)
+                }
             }
             .setNegativeButton("Отмена", null).show()
     }
