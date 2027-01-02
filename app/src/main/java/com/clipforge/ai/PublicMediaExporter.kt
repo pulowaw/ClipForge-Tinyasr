@@ -2,6 +2,7 @@ package com.clipforge.ai
 
 import android.content.ContentValues
 import android.content.Context
+import android.webkit.MimeTypeMap
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
@@ -13,7 +14,8 @@ class PublicMediaExporter(private val context: Context) {
         check(Build.VERSION.SDK_INT >= 29) {
             "Для сохранения в общую папку Movies/ClipForge требуется Android 10 или новее"
         }
-        return copyToMediaStore(file, "video/mp4", MediaStore.Video.Media.EXTERNAL_CONTENT_URI)
+        val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase()) ?: "video/mp4"
+        return copyToMediaStore(file, mime, MediaStore.Video.Media.EXTERNAL_CONTENT_URI)
     }
 
     fun publish(videos: List<File>, subtitles: List<File>): Pair<Int, Int> {
