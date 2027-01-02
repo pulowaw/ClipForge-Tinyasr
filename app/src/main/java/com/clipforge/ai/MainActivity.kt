@@ -365,12 +365,12 @@ class MainActivity : ComponentActivity() {
                     val audio = if (format.hasAudio) " • со звуком" else " • звук отдельно"
                     "${resolution} • ${format.ext.uppercase()}$fps$size$audio"
                 }
-                val selector = RadioGroup(this).apply {
+                val selector = RadioGroup(this@MainActivity).apply {
                     orientation = RadioGroup.VERTICAL
                     setPadding(dp(16), dp(8), dp(16), dp(8))
                 }
                 options.forEachIndexed { index, title ->
-                    selector.addView(RadioButton(this).apply {
+                    selector.addView(RadioButton(this@MainActivity).apply {
                         id = View.generateViewId()
                         text = title
                         textSize = 14f
@@ -379,7 +379,7 @@ class MainActivity : ComponentActivity() {
                         if (index == 0) isChecked = true
                     })
                 }
-                val qualityScroll = ScrollView(this).apply { addView(selector); isFillViewport = true }
+                val qualityScroll = ScrollView(this@MainActivity).apply { addView(selector); isFillViewport = true }
                 darkDialog().setTitle("Качество видео")
                     .setMessage("Выбери разрешение. Размер может быть приблизительным.")
                     .setView(qualityScroll)
