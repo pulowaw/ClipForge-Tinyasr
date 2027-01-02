@@ -296,6 +296,16 @@ class MainActivity : ComponentActivity() {
         val audioFormatId: String
     )
 
+    private data class YoutubeAudio(
+        val id: String,
+        val language: String,
+        val note: String,
+        val ext: String,
+        val bitrate: Double,
+        val sizeBytes: Long,
+        val sizeEstimated: Boolean
+    )
+
     private fun loadYoutubeFormatsAndChoose(url: String) {
         val loading = ProgressBar(this).apply { isIndeterminate = true }
         val message = label("Получаю список качеств, доступных именно для этого видео…")
@@ -340,21 +350,37 @@ class MainActivity : ComponentActivity() {
                             audioFormatId = item.optString("audio_format_id", "")
                         )
                     }
-                    // One representative muxed format per resolution: highest bitrate first.
-                    found.filter { it.id.isNotBlank() && it.height > 0 }
+                    val audioJson = JSONArray(runner.callAttr("get_audio_formats", url, flags).toString())
+                    val audioFound = mutableListOf<YoutubeAudio>()
+                    for (i in 0 until audioJson.length()) {
+                        val item = audioJson.getJSONObject(i)
+                        audioFound += YoutubeAudio(
+                            id = item.optString("format_id"),
+                            language = item.optString("language", "und"),
+                            note = item.optString("note", ""),
+                            ext = item.optString("ext", "audio"),
+                            bitrate = item.optDouble("abr", item.optDouble("tbr", 0.0)),
+                            sizeBytes = item.optLong("estimated_size_bytes", item.optLong("filesize", item.optLong("filesize_approx", 0L))),
+                            sizeEstimated = item.optBoolean("size_estimated", false)
+                        )
+                    }
+                    val videos = found.filter { it.id.isNotBlank() && it.height > 0 }
                         .groupBy { "${it.height}:${it.fps.toInt()}" }
-                        .values.map { group -> group.maxBy { (if (it.hasAudio) 1_000_000.0 else 0.0) + it.bitrate } }
+                        .values.map { group -> group.maxBy { it.bitrate } }
                         .sortedWith(compareByDescending<YoutubeFormat> { it.height }.thenByDescending { it.fps })
+                    Pair(videos, audioFound.filter { it.id.isNotBlank() }.distinctBy { it.id })
                 }
                 dialog.dismiss()
-                if (formats.isEmpty()) {
-                    darkDialog().setTitle("Нет готовых потоков")
+                val videoFormats = formats.first
+                val audioFormats = formats.second
+                if (videoFormats.isEmpty() || audioFormats.isEmpty()) {
+                    darkDialog().setTitle("Нет доступных потоков")
                         .setMessage("yt-dlp не получил доступных видеопотоков для этого ролика. Попробуй другую ссылку или импортируй cookies.")
                         .setPositiveButton("Понятно", null).show()
                     return@launch
                 }
                 val options = mutableListOf("Лучшее доступное качество (автоматически)")
-                options += formats.map { format ->
+                options += videoFormats.map { format ->
                     val resolution = if (format.width > 0) "${format.width}×${format.height}" else "${format.height}p"
                     val fps = if (format.fps > 0) " • ${format.fps.toInt()} FPS" else ""
                     val size = if (format.sizeBytes > 0L) {
@@ -386,7 +412,7 @@ class MainActivity : ComponentActivity() {
                     .setPositiveButton("Скачать") { _, _ ->
                         val checked = selector.findViewById<RadioButton>(selector.checkedRadioButtonId)
                         val chosen = if (checked == null) 0 else selector.indexOfChild(checked)
-                        startYoutubeQualityDownload(url, if (chosen <= 0) formats.first() else formats[chosen - 1])
+                        showYoutubeAudioPicker(url, if (chosen <= 0) videoFormats.first() else videoFormats[chosen - 1], audioFormats)
                     }
                     .setNegativeButton("Отмена", null).show()
             } catch (e: Exception) {
@@ -399,15 +425,48 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun startYoutubeQualityDownload(url: String, format: YoutubeFormat) {
-        if (format.hasAudio) {
-            startLinkDownload(url, 0, format.id)
-            return
+    private fun showYoutubeAudioPicker(url: String, format: YoutubeFormat, audioFormats: List<YoutubeAudio>) {
+        fun languageName(code: String): String = when (code.lowercase().substringBefore("-")) {
+            "ru" -> "Русский"; "en" -> "Английский"; "es" -> "Испанский"; "pt" -> "Португальский"
+            "de" -> "Немецкий"; "fr" -> "Французский"; "it" -> "Итальянский"; "ja" -> "Японский"
+            "ko" -> "Корейский"; "zh" -> "Китайский"; "uk" -> "Украинский"; "hi" -> "Хинди"
+            "ar" -> "Арабский"; "tr" -> "Турецкий"; "pl" -> "Польский"; "und", "" -> "Язык не указан"
+            else -> code
         }
-        if (format.audioFormatId.isBlank()) {
-            showDownloadError("Для выбранного качества не найден аудиопоток.")
-            return
+        val ordered = audioFormats.sortedWith(
+            compareByDescending<YoutubeAudio> { it.language.equals("ru", true) }
+                .thenByDescending { it.bitrate }
+        )
+        val selector = RadioGroup(this).apply {
+            orientation = RadioGroup.VERTICAL
+            setPadding(dp(16), dp(8), dp(16), dp(8))
         }
+        ordered.forEachIndexed { index, audio ->
+            val mb = if (audio.sizeBytes > 0) " • ${if (audio.sizeEstimated) "≈" else ""}${String.format(java.util.Locale.US, "%.0f", audio.sizeBytes / 1024.0 / 1024.0)} МБ" else ""
+            val rate = if (audio.bitrate > 0) " • ${audio.bitrate.toInt()} кбит/с" else ""
+            val note = audio.note.takeIf { it.isNotBlank() && !it.equals(audio.language, true) }?.let { " • $it" } ?: ""
+            selector.addView(RadioButton(this).apply {
+                id = View.generateViewId()
+                text = "${languageName(audio.language)}$note • ${audio.ext.uppercase()}$rate$mb"
+                textSize = 14f
+                setTextColor(white)
+                setPadding(dp(8), dp(10), dp(8), dp(10))
+                if (index == 0) isChecked = true
+            })
+        }
+        val scroll = ScrollView(this).apply { addView(selector); isFillViewport = true }
+        darkDialog().setTitle("Выбор аудиодорожки")
+            .setMessage("Выбери язык озвучки. Русская дорожка будет первой, если она есть.")
+            .setView(scroll)
+            .setPositiveButton("Скачать") { _, _ ->
+                val checked = selector.findViewById<RadioButton>(selector.checkedRadioButtonId)
+                val index = if (checked == null) 0 else selector.indexOfChild(checked)
+                startYoutubeQualityDownload(url, format, ordered[index.coerceIn(0, ordered.lastIndex)])
+            }
+            .setNegativeButton("Отмена", null).show()
+    }
+
+    private fun startYoutubeQualityDownload(url: String, format: YoutubeFormat, audio: YoutubeAudio) {
         val outputDir = File(getExternalFilesDir("Movies") ?: filesDir, "ClipForgeDownloads")
         if (!outputDir.exists() && !outputDir.mkdirs()) {
             Toast.makeText(this, "Не удалось создать папку загрузок", Toast.LENGTH_LONG).show()
@@ -474,7 +533,7 @@ class MainActivity : ComponentActivity() {
                         message.text = "Видео загружено. Скачиваю звук…"
                         updateDownloadNotification(0, "Скачиваю звуковую дорожку", true)
                     }
-                    downloadFormat(format.audioFormatId, audioTemplate)
+                    downloadFormat(audio.id, audioTemplate)
                     val video = outputDir.listFiles()?.firstOrNull {
                         it.name.startsWith("$prefix.video.") && it.length() > 0L
                     } ?: error("Загруженный видеопоток не найден")
@@ -802,6 +861,40 @@ class MainActivity : ComponentActivity() {
                     })
                 return json.dumps(result)
             get_formats = _clipforge_get_formats
+
+            def _clipforge_get_audio_formats(url, flags):
+                import json
+                opts = _cli_to_opts(list(flags or []))
+                opts["skip_download"] = True
+                opts["quiet"] = True
+                with yt_dlp.YoutubeDL(opts) as ydl:
+                    info = ydl.extract_info(url, download=False)
+                duration = float((info or {}).get("duration") or 0)
+                formats = [item for item in (info or {}).get("formats", [])
+                           if item.get("vcodec") == "none" and item.get("acodec") not in (None, "none")]
+                result = []
+                for item in formats:
+                    exact_size = int(item.get("filesize") or 0)
+                    approx_size = int(item.get("filesize_approx") or 0)
+                    size = exact_size or approx_size
+                    estimated = bool(not exact_size and approx_size)
+                    abr = float(item.get("abr") or item.get("tbr") or 0)
+                    if size <= 0 and duration > 0 and abr > 0:
+                        size = int(abr * 1000 / 8 * duration)
+                        estimated = size > 0
+                    result.append({
+                        "format_id": str(item.get("format_id", "")),
+                        "language": str(item.get("language") or item.get("lang") or "und"),
+                        "note": str(item.get("format_note") or item.get("audio_track") or ""),
+                        "ext": str(item.get("ext") or ""),
+                        "abr": abr,
+                        "filesize": exact_size,
+                        "filesize_approx": approx_size,
+                        "estimated_size_bytes": size,
+                        "size_estimated": estimated
+                    })
+                return json.dumps(result)
+            get_audio_formats = _clipforge_get_audio_formats
         """.trimIndent()
         python.getBuiltins().callAttr("exec", patch, runner.get("__dict__"))
     }
