@@ -445,7 +445,7 @@ class MainActivity : ComponentActivity() {
         }
 
         var selectedIndex = -1
-        val rows = mutableListOf<TextView>()
+        val rows = mutableListOf<LinearLayout>()
         val applyButtons = mutableListOf<TextView>()
         val list = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -460,7 +460,6 @@ class MainActivity : ComponentActivity() {
             rows.forEachIndexed { index, row ->
                 val selected = index == selectedIndex
                 row.background = rowBackground(selected)
-                row.setTextColor(if (selected) accent else white)
                 applyButtons[index].text = if (selected) "✓ Выбрано" else "Применить"
                 applyButtons[index].setTextColor(if (selected) accent else white)
             }
