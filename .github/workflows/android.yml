@@ -2,8 +2,10 @@ name: Build ClipForge AI
 
 on:
   push:
+    branches: [main, fix/youtube-direct-network-retries-v153]
+  pull_request:
     branches: [main]
-  pull_request:\n    branches: [main]\n  workflow_dispatch:
+  workflow_dispatch:
 
 jobs:
   build:
