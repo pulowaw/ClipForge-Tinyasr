@@ -1,5 +1,5 @@
 name: Build ClipForge AI
-# Crop/transform editor validation build
+# Trigger v153 validation build
 
 on:
   push:
