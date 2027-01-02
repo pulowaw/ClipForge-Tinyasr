@@ -1191,11 +1191,29 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
             return
         }
         val clip = project.videoClips.first()
-        val progress = ProgressBar(this).apply { isIndeterminate = true }
-        val progressText = TextView(this).apply { text = "Экспорт частей…"; setTextColor(colorWhite) }
+        val progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            isIndeterminate = false; max = 100; progress = 0
+            progressTintList = ColorStateList.valueOf(colorLime)
+            progressBackgroundTintList = ColorStateList.valueOf(colorBorder)
+        }
+        val progressText = TextView(this).apply {
+            text = "Подготовка экспорта…"; setTextColor(colorWhite); textSize = 14f
+            setPadding(0, dp(4), 0, dp(12))
+        }
+        val progressPercent = TextView(this).apply {
+            text = "0%"; setTextColor(colorLime); textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.END
+        }
+        val progressBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(14), dp(22), dp(18))
+            addView(progressText)
+            addView(progress, LinearLayout.LayoutParams(-1, dp(8)))
+            addView(progressPercent, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        }
         val dialog = AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
-            .setTitle("Смысловая нарезка").setMessage("Поиск границ фраз и экспорт…")
-            .setView(LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; addView(progressText); addView(progress) }).setCancelable(false).create()
+            .setTitle("Смысловая нарезка")
+            .setView(progressBox).setCancelable(false).create()
         dialog.show()
         lifecycleScope.launch {
             try {
@@ -1222,7 +1240,12 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
                         project.subtitleBlocks.firstOrNull()?.style ?: SubtitleStyle(),
                         project.aspectRatio.ratio
                     ) { done, total ->
-                        runOnUiThread { progressText.text = "Готово частей: " + done + " из " + total }
+                        runOnUiThread {
+                            val percent = (done * 100 / total.coerceAtLeast(1)).coerceIn(0, 100)
+                            progress.progress = percent
+                            progressText.text = "Готово частей: $done из $total"
+                            progressPercent.text = "$percent%"
+                        }
                     }
                 }
                 val published = withContext(Dispatchers.IO) {
@@ -1243,12 +1266,29 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
             return
         }
         val clip = project.videoClips.first()
-        val progress = ProgressBar(this).apply { isIndeterminate = true }
-        val progressText = TextView(this).apply { text = "Экспорт частей…"; setTextColor(colorWhite) }
+        val progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            isIndeterminate = false; max = 100; progress = 0
+            progressTintList = ColorStateList.valueOf(colorLime)
+            progressBackgroundTintList = ColorStateList.valueOf(colorBorder)
+        }
+        val progressText = TextView(this).apply {
+            text = "Подготовка экспорта…"; setTextColor(colorWhite); textSize = 14f
+            setPadding(0, dp(4), 0, dp(12))
+        }
+        val progressPercent = TextView(this).apply {
+            text = "0%"; setTextColor(colorLime); textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.END
+        }
+        val progressBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(14), dp(22), dp(18))
+            addView(progressText)
+            addView(progress, LinearLayout.LayoutParams(-1, dp(8)))
+            addView(progressPercent, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        }
         val dialog = AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
-            .setTitle("Экспорт")
-            .setMessage("Подготовка видео…")
-            .setView(LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; addView(progressText); addView(progress) }).setCancelable(false).create()
+            .setTitle("Экспорт видео")
+            .setView(progressBox).setCancelable(false).create()
         dialog.show()
         lifecycleScope.launch {
             try {
@@ -1281,7 +1321,14 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
                         project.subtitleBlocks.firstOrNull()?.style ?: SubtitleStyle(),
                         if (byCount) amount else null,
                         project.aspectRatio.ratio
-                    )
+                    ) { done, total ->
+                        runOnUiThread {
+                            val percent = (done * 100 / total.coerceAtLeast(1)).coerceIn(0, 100)
+                            progress.progress = percent
+                            progressText.text = "Готово частей: $done из $total"
+                            progressPercent.text = "$percent%"
+                        }
+                    }
                 }
                 val srt = if (withSubs && json != null) withContext(Dispatchers.IO) {
                     SubtitleWriter().writeForSegments(json, videos, if (byCount) 60 else amount,
