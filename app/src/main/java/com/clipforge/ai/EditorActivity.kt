@@ -1191,9 +1191,10 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
         }
         val clip = project.videoClips.first()
         val progress = ProgressBar(this).apply { isIndeterminate = true }
+        val progressText = TextView(this).apply { text = "Экспорт частей…"; setTextColor(colorWhite) }
         val dialog = AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
             .setTitle("Смысловая нарезка").setMessage("Поиск границ фраз и экспорт…")
-            .setView(progress).setNegativeButton("Отмена", null).create()
+            .setView(LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; addView(progressText); addView(progress) }).setCancelable(false).create()
         dialog.show()
         lifecycleScope.launch {
             try {
@@ -1217,7 +1218,8 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
                 val videos = withContext(Dispatchers.Main) {
                     VideoSplitter(this@EditorActivity).splitAtPoints(
                         Uri.parse(clip.uriString), cutPointsMs, json,
-                        project.subtitleBlocks.firstOrNull()?.style ?: SubtitleStyle()
+                        project.subtitleBlocks.firstOrNull()?.style ?: SubtitleStyle(),
+                        project.aspectRatio.ratio
                     )
                 }
                 val published = withContext(Dispatchers.IO) {
@@ -1239,10 +1241,11 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
         }
         val clip = project.videoClips.first()
         val progress = ProgressBar(this).apply { isIndeterminate = true }
+        val progressText = TextView(this).apply { text = "Экспорт частей…"; setTextColor(colorWhite) }
         val dialog = AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
             .setTitle("Экспорт")
             .setMessage("Подготовка видео…")
-            .setView(progress).setNegativeButton("Отмена", null).create()
+            .setView(LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; addView(progressText); addView(progress) }).setCancelable(false).create()
         dialog.show()
         lifecycleScope.launch {
             try {
@@ -1273,7 +1276,8 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
                         if (byCount) 60 else amount,
                         json,
                         project.subtitleBlocks.firstOrNull()?.style ?: SubtitleStyle(),
-                        if (byCount) amount else null
+                        if (byCount) amount else null,
+                        project.aspectRatio.ratio
                     )
                 }
                 val srt = if (withSubs && json != null) withContext(Dispatchers.IO) {
