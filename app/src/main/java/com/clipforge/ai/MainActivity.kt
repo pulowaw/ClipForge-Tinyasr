@@ -27,6 +27,8 @@ import com.arthenica.ffmpegkit.ReturnCode
 import com.chaquo.python.Python
 import org.json.JSONArray
 import java.io.File
+import java.net.InetSocketAddress
+import java.net.Socket
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 
@@ -257,6 +259,13 @@ class MainActivity : ComponentActivity() {
             }.show()
     }
 
+    // Happ exposes its local SOCKS5 inbound on 127.0.0.1:10808.
+    // Detect it at runtime: use Happ when active, otherwise keep yt-dlp direct.
+    private fun isHappSocksAvailable(): Boolean = runCatching {
+        Socket().use { socket -> socket.connect(InetSocketAddress("127.0.0.1", 10808), 250) }
+        true
+    }.getOrDefault(false)
+
     private fun isYouTubeUrl(url: String): Boolean {
         val host = runCatching { Uri.parse(url).host.orEmpty().lowercase() }.getOrDefault("")
         return host == "youtu.be" || host == "youtube.com" ||
@@ -301,7 +310,7 @@ class MainActivity : ComponentActivity() {
                         "--force-ipv4", "--socket-timeout", "30",
                         "--retries", "5", "--extractor-retries", "5",
                         "--fragment-retries", "5", "--verbose"
-                    )
+                    ) + if (isHappSocksAvailable()) arrayOf("--proxy", "socks5://127.0.0.1:10808") else emptyArray()
                     val runner = Python.getInstance().getModule("ytdlp_runner")
                     val raw = runner.callAttr("get_formats", url, flags).toString()
                     val json = JSONArray(raw)
@@ -401,6 +410,7 @@ class MainActivity : ComponentActivity() {
                             .addOption("--no-playlist")
                             .addOption("--no-part")
                             .addOption("--force-ipv4")
+                            .addOption("--proxy", if (isHappSocksAvailable()) "socks5://127.0.0.1:10808" else "")
                             .addOption("--socket-timeout", "30")
                             .addOption("--retries", "5")
                             .addOption("--extractor-retries", "5")
@@ -486,6 +496,7 @@ class MainActivity : ComponentActivity() {
             .addOption("--no-part")
             // Prefer IPv4 on mobile networks and retry transient DNS/API failures.
             .addOption("--force-ipv4")
+            .addOption("--proxy", if (isHappSocksAvailable()) "socks5://127.0.0.1:10808" else "")
             .addOption("--socket-timeout", "30")
             .addOption("--retries", "5")
             .addOption("--extractor-retries", "5")
