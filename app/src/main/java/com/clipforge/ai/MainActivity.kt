@@ -1,6 +1,11 @@
 package com.clipforge.ai
 
+import android.Manifest
 import android.app.AlertDialog
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.os.Build
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -51,6 +56,10 @@ class MainActivity : ComponentActivity() {
     private val accent = Color.rgb(184, 255, 46)
     private val muted = Color.rgb(155, 164, 183)
     private val white = Color.rgb(245, 247, 255)
+
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (!granted) Toast.makeText(this, "Уведомления отключены — прогресс будет виден только в приложении", Toast.LENGTH_LONG).show()
+    }
 
     private val picker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -123,6 +132,7 @@ class MainActivity : ComponentActivity() {
         window.navigationBarColor = bg
         window.decorView.systemUiVisibility = 0
         setContentView(buildScreen())
+        createDownloadNotificationChannel()
         installCrashLogger()
         pendingCutPoints = intent.getLongArrayExtra(EditorActivity.EXTRA_CUT_POINTS)
         intent.getStringExtra(EditorActivity.EXTRA_VIDEO_URI)?.let { incoming ->
@@ -355,10 +365,28 @@ class MainActivity : ComponentActivity() {
                     val audio = if (format.hasAudio) " • со звуком" else " • звук отдельно"
                     "${resolution} • ${format.ext.uppercase()}$fps$size$audio"
                 }
-                darkDialog().setTitle("Выбери качество")
-                    .setItems(options.toTypedArray()) { _, which ->
-                        if (which == 0) startYoutubeQualityDownload(url, formats.first())
-                        else startYoutubeQualityDownload(url, formats[which - 1])
+                val selector = RadioGroup(this).apply {
+                    orientation = RadioGroup.VERTICAL
+                    setPadding(dp(16), dp(8), dp(16), dp(8))
+                }
+                options.forEachIndexed { index, title ->
+                    selector.addView(RadioButton(this).apply {
+                        id = View.generateViewId()
+                        text = title
+                        textSize = 14f
+                        setTextColor(white)
+                        setPadding(dp(8), dp(10), dp(8), dp(10))
+                        if (index == 0) isChecked = true
+                    })
+                }
+                val qualityScroll = ScrollView(this).apply { addView(selector); isFillViewport = true }
+                darkDialog().setTitle("Качество видео")
+                    .setMessage("Выбери разрешение. Размер может быть приблизительным.")
+                    .setView(qualityScroll)
+                    .setPositiveButton("Скачать") { _, _ ->
+                        val checked = selector.findViewById<RadioButton>(selector.checkedRadioButtonId)
+                        val chosen = if (checked == null) 0 else selector.indexOfChild(checked)
+                        startYoutubeQualityDownload(url, if (chosen <= 0) formats.first() else formats[chosen - 1])
                     }
                     .setNegativeButton("Отмена", null).show()
             } catch (e: Exception) {
@@ -395,9 +423,11 @@ class MainActivity : ComponentActivity() {
             setPadding(dp(20), dp(8), dp(20), dp(8))
             addView(message); addView(bar)
         }
-        val dialog = darkDialog().setTitle("Загрузка выбранного качества").setView(panel)
-            .setNegativeButton("Скрыть", null).create()
+        val dialog = darkDialog().setTitle("Загрузка видео").setView(panel).create()
+        dialog.setCancelable(false)
         dialog.show()
+        ensureNotificationPermission()
+        updateDownloadNotification(0, "Подготовка видео и звука…", true)
         lifecycleScope.launch {
             try {
                 val downloaded = withContext(Dispatchers.IO) {
@@ -473,6 +503,44 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val downloadNotificationId = 5107
+    private val downloadChannelId = "clipforge_downloads"
+
+    private fun createDownloadNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(downloadChannelId, "Загрузки ClipForge", NotificationManager.IMPORTANCE_LOW)
+            channel.description = "Прогресс скачивания видео"
+            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        }
+    }
+
+    private fun ensureNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    private fun updateDownloadNotification(percent: Int, text: String, ongoing: Boolean) {
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) return
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) Notification.Builder(this, downloadChannelId) else Notification.Builder(this)
+        builder.setSmallIcon(android.R.drawable.stat_sys_download).setContentTitle("ClipForge • скачивание").setContentText(text).setOnlyAlertOnce(true).setOngoing(ongoing).setProgress(100, percent.coerceIn(0, 100), percent <= 0)
+        getSystemService(NotificationManager::class.java).notify(downloadNotificationId, builder.build())
+    }
+
+    private fun completeDownloadNotification(text: String) {
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) return
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) Notification.Builder(this, downloadChannelId) else Notification.Builder(this)
+        builder.setSmallIcon(android.R.drawable.stat_sys_download_done).setContentTitle("ClipForge • готово").setContentText(text).setAutoCancel(true).setOngoing(false).setProgress(0, 0, false)
+        getSystemService(NotificationManager::class.java).notify(downloadNotificationId, builder.build())
+    }
+
+    private fun cancelDownloadNotification(text: String) {
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) return
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) Notification.Builder(this, downloadChannelId) else Notification.Builder(this)
+        builder.setSmallIcon(android.R.drawable.stat_notify_error).setContentTitle("ClipForge • ошибка").setContentText(text).setAutoCancel(true).setOngoing(false)
+        getSystemService(NotificationManager::class.java).notify(downloadNotificationId, builder.build())
+    }
+
     private fun quoteFfmpeg(value: String): String = "'" + value.replace("'", "'\\''") + "'"
 
     private fun startLinkDownload(url: String, languageIndex: Int, formatSelector: String = "best") {
@@ -496,11 +564,11 @@ class MainActivity : ComponentActivity() {
             .addOption("--no-part")
             // Prefer IPv4 on mobile networks and retry transient DNS/API failures.
             .addOption("--force-ipv4")
-            .addOption("--proxy", if (isHappSocksAvailable()) "socks5://127.0.0.1:10808" else "")
             .addOption("--socket-timeout", "30")
             .addOption("--retries", "5")
             .addOption("--extractor-retries", "5")
             .addOption("--fragment-retries", "5")
+        if (isHappSocksAvailable()) request.addOption("--proxy", "socks5://127.0.0.1:10808")
         // Do not force a YouTube player client: it can override yt-dlp's current
         // client selection and make otherwise valid URLs fail. Cookies are optional.
         cookiesFile?.takeIf { it.isFile && it.length() > 0L }?.let {
@@ -517,9 +585,11 @@ class MainActivity : ComponentActivity() {
             setPadding(dp(20), dp(8), dp(20), dp(8))
             addView(message); addView(bar)
         }
-        val dialog = darkDialog().setTitle("Загрузка").setView(panel)
-            .setNegativeButton("Скрыть", null).create()
+        val dialog = darkDialog().setTitle("Загрузка видео").setView(panel).create()
+        dialog.setCancelable(false)
         dialog.show()
+        ensureNotificationPermission()
+        updateDownloadNotification(0, "Подключаюсь к источнику…", true)
         lifecycleScope.launch {
             val diagnosticLog = StringBuilder()
             fun appendDiagnostic(level: String, line: String) {
