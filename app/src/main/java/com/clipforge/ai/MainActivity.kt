@@ -751,12 +751,8 @@ class MainActivity : ComponentActivity() {
                     PublicMediaExporter(this@MainActivity).publishVideo(downloaded).also { downloaded.delete() }
                 }
                 dialog.dismiss()
-                completeDownloadNotification("Видео сохранено в Movies/ClipForge")
+                completeDownloadNotification("Видео сохранено. Нажми, чтобы открыть редактор.", publicUri)
                 Toast.makeText(this@MainActivity, "Сохранено: Movies/ClipForge", Toast.LENGTH_LONG).show()
-                val editor = android.content.Intent(this@MainActivity, EditorActivity::class.java).apply {
-                    putExtra(EditorActivity.EXTRA_VIDEO_URI, publicUri.toString())
-                }
-                startActivity(editor)
             } catch (e: Exception) {
                 dialog.dismiss()
                 val reason = generateSequence<Throwable>(e) { it.cause }
