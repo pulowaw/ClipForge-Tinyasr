@@ -1150,8 +1150,8 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
         val withSubs = CheckBox(this).apply {
             text = "Вшить текст и субтитры в видео"; setTextColor(colorWhite); isChecked = true
         }
-        val fillCanvas = CheckBox(this).apply {
-            text = "Заполнять пустые поля кадром (обрезать края)"; setTextColor(colorWhite); isChecked = false
+        val blurBackground = CheckBox(this).apply {
+            text = "Размытый фон в итоговом MP4"; setTextColor(colorWhite); isChecked = false
         }
         content.addView(mode); content.addView(value); content.addView(withSubs); content.addView(fillCanvas)
         mode.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
