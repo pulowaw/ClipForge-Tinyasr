@@ -1150,7 +1150,10 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
         val withSubs = CheckBox(this).apply {
             text = "Вшить текст и субтитры в видео"; setTextColor(colorWhite); isChecked = true
         }
-        content.addView(mode); content.addView(value); content.addView(withSubs)
+        val fillCanvas = CheckBox(this).apply {
+            text = "Заполнять пустые поля кадром (обрезать края)"; setTextColor(colorWhite); isChecked = false
+        }
+        content.addView(mode); content.addView(value); content.addView(withSubs); content.addView(fillCanvas)
         mode.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
             override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
             override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
@@ -1168,8 +1171,8 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
                     val cuts = buildSpeechCutPoints(amount * 1000L)
                     if (cuts.isEmpty()) Toast.makeText(this,
                         "Не хватает субтитров с таймингами. Сначала распознай речь.", Toast.LENGTH_LONG).show()
-                    else exportSplitAtPoints(cuts, withSubs.isChecked)
-                } else exportSplit(amount, selected == 1, withSubs.isChecked)
+                    else exportSplitAtPoints(cuts, withSubs.isChecked, fillCanvas.isChecked)
+                } else exportSplit(amount, selected == 1, withSubs.isChecked, fillCanvas.isChecked)
             }.show()
     }
 
@@ -1203,7 +1206,7 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
         return cuts
     }
 
-    private fun exportSplitAtPoints(cutPointsMs: List<Long>, withSubs: Boolean) {
+    private fun exportSplitAtPoints(cutPointsMs: List<Long>, withSubs: Boolean, fillCanvas: Boolean) {
         if (project.videoClips.size != 1) {
             Toast.makeText(this, "Нарезка работает с одним исходным видео.", Toast.LENGTH_LONG).show()
             return
@@ -1256,7 +1259,8 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
                     VideoSplitter(this@EditorActivity).splitAtPoints(
                         Uri.parse(clip.uriString), cutPointsMs, json,
                         project.subtitleBlocks.firstOrNull()?.style ?: SubtitleStyle(),
-                        project.aspectRatio.ratio
+                        project.aspectRatio.ratio,
+                        fillCanvas
                     ) { done, total ->
                         runOnUiThread {
                             val percent = (done * 100 / total.coerceAtLeast(1)).coerceIn(0, 100)
@@ -1278,7 +1282,7 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
         }
     }
 
-    private fun exportSplit(amount: Int, byCount: Boolean, withSubs: Boolean) {
+    private fun exportSplit(amount: Int, byCount: Boolean, withSubs: Boolean, fillCanvas: Boolean) {
         if (project.videoClips.size != 1) {
             Toast.makeText(this, "Нарезка пока работает с одним исходным видео. Сначала экспортируй один клип.", Toast.LENGTH_LONG).show()
             return
@@ -1338,7 +1342,8 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
                         json,
                         project.subtitleBlocks.firstOrNull()?.style ?: SubtitleStyle(),
                         if (byCount) amount else null,
-                        project.aspectRatio.ratio
+                        project.aspectRatio.ratio,
+                        fillCanvas
                     ) { done, total ->
                         runOnUiThread {
                             val percent = (done * 100 / total.coerceAtLeast(1)).coerceIn(0, 100)
