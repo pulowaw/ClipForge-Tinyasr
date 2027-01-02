@@ -1220,7 +1220,9 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
                         Uri.parse(clip.uriString), cutPointsMs, json,
                         project.subtitleBlocks.firstOrNull()?.style ?: SubtitleStyle(),
                         project.aspectRatio.ratio
-                    )
+                    ) { done, total ->
+                        runOnUiThread { progressText.text = "Готово частей: " + done + " из " + total }
+                    }
                 }
                 val published = withContext(Dispatchers.IO) {
                     PublicMediaExporter(this@EditorActivity).publish(videos, emptyList())
