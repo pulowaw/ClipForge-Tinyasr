@@ -6,13 +6,14 @@ import com.clipforge.ai.SubtitleStyle
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.util.UUID
 
 /** Small private project library stored in app-internal storage. */
 class EditorProjectStore(context: Context) {
     private val dir = File(context.filesDir, "projects").apply { mkdirs() }
 
     fun save(project: EditorProject): String {
-        val id = project.videoClips.firstOrNull()?.id ?: project.title.hashCode().toString()
+        val id = project.id
         val file = File(dir, "$id.json")
         file.writeText(encode(project).toString())
         return id
@@ -29,11 +30,11 @@ class EditorProjectStore(context: Context) {
 
     fun delete(project: EditorProject) {
         val id = project.videoClips.firstOrNull()?.id ?: project.title.hashCode().toString()
-        File(dir, "$id.json").delete()
+        File(dir, "${project.id}.json").delete()
     }
 
     private fun encode(p: EditorProject) = JSONObject().apply {
-        put("title", p.title); put("ratio", p.aspectRatio.name)
+        put("id", p.id); put("title", p.title); put("ratio", p.aspectRatio.name)
         put("videos", JSONArray().also { a -> p.videoClips.forEach { v -> a.put(JSONObject()
             .put("id",v.id).put("uri",v.uriString).put("name",v.displayName).put("duration",v.sourceDurationMs)
             .put("start",v.trimStartMs).put("end",v.trimEndMs).put("speed",v.speed.toDouble())
@@ -62,6 +63,7 @@ class EditorProjectStore(context: Context) {
         val audios = o.optJSONArray("audios") ?: JSONArray()
         val subtitles = o.optJSONArray("subtitles") ?: JSONArray()
         return EditorProject(
+            id=o.optString("id", UUID.randomUUID().toString()),
             title=o.optString("title","Проект"),
             aspectRatio=runCatching { AspectRatioPreset.valueOf(o.optString("ratio")) }.getOrDefault(AspectRatioPreset.RATIO_9_16),
             videoClips=(0 until videos.length()).mapNotNull { i -> videos.optJSONObject(i)?.let { v -> VideoClip(
