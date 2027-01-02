@@ -929,6 +929,15 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun showDownloadError(reason: String) {
+        // A download can fail after the user has left this Activity. A Dialog
+        // requires a live, resumed window token; otherwise Android throws BadTokenException.
+        if (isFinishing || isDestroyed ||
+            !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+        ) {
+            cancelDownloadNotification(reason.lineSequence().firstOrNull().orEmpty().take(180).ifBlank { "Не удалось загрузить видео" })
+            return
+        }
+
         val details = TextView(this).apply {
             text = reason
             textSize = 12f
