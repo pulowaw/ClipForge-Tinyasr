@@ -223,8 +223,7 @@ class VideoSplitter(private val context: Context) {
                 effects.add(
                     Presentation.createForAspectRatio(
                         aspectRatio,
-                        if (blurBackground) Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP
-                        else Presentation.LAYOUT_SCALE_TO_FIT
+                        Presentation.LAYOUT_SCALE_TO_FIT
                     )
                 )
             }
