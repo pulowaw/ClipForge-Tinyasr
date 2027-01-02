@@ -223,6 +223,9 @@ class VideoSplitter(private val context: Context) {
 
             try {
                 val transformer = Transformer.Builder(context)
+                    // Some phone recordings contain long gaps between encoded frames.
+                    // Keep the muxer watchdog enabled, but allow up to 2 minutes between samples.
+                    .setMaxDelayBetweenMuxerSamplesMs(120_000L)
                     .setVideoMimeType(MimeTypes.VIDEO_H264)
                     .setAudioMimeType(MimeTypes.AUDIO_AAC)
                     .addListener(listener)
