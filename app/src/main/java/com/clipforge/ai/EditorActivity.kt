@@ -630,6 +630,7 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
     }
 
     private fun applyProjectToUiAndPlayer(seekMs: Long, keepSelection: Boolean = true) {
+        if (::projectStore.isInitialized) projectStore.save(project)
         val wasPlaying = videoPlayer?.playWhenReady == true
         videoPlayer?.pause()
         audioPlayer?.pause()
@@ -1511,10 +1512,8 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
         darkDialog().setTitle("Мои проекты")
             .setItems(labels) { _, which ->
                 val selected = saved[which]
-                val id = selected.videoClips.firstOrNull()?.id ?: selected.title.hashCode().toString()
-                projectStore.save(project)
-                project = selected
                 history.pushSnapshot(project)
+                project = selected
                 applyProjectToUiAndPlayer(0L, keepSelection = false)
                 Toast.makeText(this, "Открыт проект: ${selected.title}", Toast.LENGTH_SHORT).show()
             }
