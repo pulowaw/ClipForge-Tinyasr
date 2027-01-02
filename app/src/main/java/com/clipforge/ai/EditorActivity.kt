@@ -40,6 +40,7 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 @UnstableApi
+// Export UI reports completed segments and keeps the export dialog non-cancelable.
 class EditorActivity : ComponentActivity(), TimelineView.Listener {
 
     companion object {
