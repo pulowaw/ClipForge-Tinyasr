@@ -514,6 +514,7 @@ class MainActivity : ComponentActivity() {
         dialog.setCancelable(false)
         dialog.show()
         ensureNotificationPermission()
+        startService(android.content.Intent(this, DownloadKeepAliveService::class.java))
         updateDownloadNotification(0, "Подготовка видео и звука…", true)
         lifecycleScope.launch {
             try {
@@ -584,15 +585,13 @@ class MainActivity : ComponentActivity() {
                     PublicMediaExporter(this@MainActivity).publishVideo(downloaded).also { downloaded.delete() }
                 }
                 dialog.dismiss()
-                completeDownloadNotification("Видео сохранено в Movies/ClipForge")
+                completeDownloadNotification("Видео сохранено. Нажми, чтобы открыть редактор.", publicUri)
+                stopService(android.content.Intent(this@MainActivity, DownloadKeepAliveService::class.java))
                 Toast.makeText(this@MainActivity, "Сохранено: Movies/ClipForge", Toast.LENGTH_LONG).show()
-                val editor = android.content.Intent(this@MainActivity, EditorActivity::class.java).apply {
-                    putExtra(EditorActivity.EXTRA_VIDEO_URI, publicUri.toString())
-                }
-                startActivity(editor)
             } catch (e: Exception) {
                 dialog.dismiss()
                 cancelDownloadNotification("Ошибка загрузки")
+                stopService(android.content.Intent(this@MainActivity, DownloadKeepAliveService::class.java))
                 val reason = generateSequence<Throwable>(e) { it.cause }.take(8)
                     .joinToString("\n\n") { "${it.javaClass.simpleName}: ${it.message.orEmpty()}" }
                 showDownloadError(reason)
@@ -624,10 +623,17 @@ class MainActivity : ComponentActivity() {
         getSystemService(NotificationManager::class.java).notify(downloadNotificationId, builder.build())
     }
 
-    private fun completeDownloadNotification(text: String) {
+    private fun completeDownloadNotification(text: String, videoUri: Uri) {
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) return
+        val openEditor = android.content.Intent(this, EditorActivity::class.java).apply {
+            putExtra(EditorActivity.EXTRA_VIDEO_URI, videoUri.toString())
+            data = videoUri
+            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val pending = android.app.PendingIntent.getActivity(this, 5108, openEditor,
+            android.app.PendingIntent.FLAG_UPDATE_CURRENT or if (Build.VERSION.SDK_INT >= 23) android.app.PendingIntent.FLAG_IMMUTABLE else 0)
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) Notification.Builder(this, downloadChannelId) else Notification.Builder(this)
-        builder.setSmallIcon(android.R.drawable.stat_sys_download_done).setContentTitle("ClipForge • готово").setContentText(text).setAutoCancel(true).setOngoing(false).setProgress(0, 0, false)
+        builder.setSmallIcon(android.R.drawable.stat_sys_download_done).setContentTitle("ClipForge • видео готово").setContentText(text).setContentIntent(pending).setAutoCancel(true).setOngoing(false).setProgress(0, 0, false)
         getSystemService(NotificationManager::class.java).notify(downloadNotificationId, builder.build())
     }
 
