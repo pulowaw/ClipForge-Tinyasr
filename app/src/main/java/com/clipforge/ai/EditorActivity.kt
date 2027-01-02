@@ -1153,7 +1153,7 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
         val blurBackground = CheckBox(this).apply {
             text = "Размытый фон в итоговом MP4"; setTextColor(colorWhite); isChecked = false
         }
-        content.addView(mode); content.addView(value); content.addView(withSubs); content.addView(fillCanvas)
+        content.addView(mode); content.addView(value); content.addView(withSubs); content.addView(blurBackground)
         mode.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
             override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
             override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
@@ -1171,8 +1171,8 @@ class EditorActivity : ComponentActivity(), TimelineView.Listener {
                     val cuts = buildSpeechCutPoints(amount * 1000L)
                     if (cuts.isEmpty()) Toast.makeText(this,
                         "Не хватает субтитров с таймингами. Сначала распознай речь.", Toast.LENGTH_LONG).show()
-                    else exportSplitAtPoints(cuts, withSubs.isChecked, fillCanvas.isChecked)
-                } else exportSplit(amount, selected == 1, withSubs.isChecked, fillCanvas.isChecked)
+                    else exportSplitAtPoints(cuts, withSubs.isChecked, blurBackground.isChecked)
+                } else exportSplit(amount, selected == 1, withSubs.isChecked, blurBackground.isChecked)
             }.show()
     }
 
