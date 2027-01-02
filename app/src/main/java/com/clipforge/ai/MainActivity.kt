@@ -388,7 +388,7 @@ class MainActivity : ComponentActivity() {
                         val marker = if (format.sizeEstimated) "≈" else ""
                         " • $marker${String.format(java.util.Locale.US, "%.0f", mb)} МБ"
                     } else " • размер неизвестен"
-                    val audio = if (format.hasAudio) " • со звуком" else " • звук отдельно"
+                    val audio = " • аудиодорожка выбирается отдельно"
                     "${resolution} • ${format.ext.uppercase()}$fps$size$audio"
                 }
                 val selector = RadioGroup(this@MainActivity).apply {
@@ -434,7 +434,7 @@ class MainActivity : ComponentActivity() {
             else -> code
         }
         val ordered = audioFormats.sortedWith(
-            compareByDescending<YoutubeAudio> { it.language.equals("ru", true) }
+            compareByDescending<YoutubeAudio> { it.language.lowercase().startsWith("ru") }
                 .thenByDescending { it.bitrate }
         )
         val selector = RadioGroup(this).apply {
