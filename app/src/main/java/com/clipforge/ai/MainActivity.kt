@@ -325,7 +325,7 @@ class MainActivity : ComponentActivity() {
                 dialog.dismiss()
                 if (formats.isEmpty()) {
                     darkDialog().setTitle("Нет готовых потоков")
-                        .setMessage("Для этого видео YouTube не отдал готовый поток с видео и звуком. Раздельные дорожки пока нельзя объединить в этой версии.")
+                        .setMessage("yt-dlp не получил доступных видеопотоков для этого ролика. Попробуй другую ссылку или импортируй cookies.")
                         .setPositiveButton("Понятно", null).show()
                     return@launch
                 }
@@ -369,7 +369,7 @@ class MainActivity : ComponentActivity() {
             Toast.makeText(this, "Не удалось создать папку загрузок", Toast.LENGTH_LONG).show()
             return
         }
-        val prefix = "clipforge_\${System.currentTimeMillis()}"
+        val prefix = "clipforge_${System.currentTimeMillis()}"
         val videoTemplate = File(outputDir, "$prefix.video.%(ext)s").absolutePath
         val audioTemplate = File(outputDir, "$prefix.audio.%(ext)s").absolutePath
         val finalFile = File(outputDir, "$prefix.mp4")
@@ -395,7 +395,7 @@ class MainActivity : ComponentActivity() {
                             .addOption("--no-playlist")
                             .addOption("--no-part")
                             .addOption("--no-js-runtimes")
-                            .addOption("--js-runtimes", "quickjs:\${runtime.absolutePath}")
+                            .addOption("--js-runtimes", "quickjs:${runtime.absolutePath}")
                             .addOption("--remote-components", "ejs:github")
                         cookiesFile?.takeIf { it.isFile && it.length() > 0L }?.let {
                             request.addOption("--cookies", it.absolutePath)
@@ -408,12 +408,12 @@ class MainActivity : ComponentActivity() {
                                 runOnUiThread {
                                     bar.isIndeterminate = false
                                     bar.progress = progress.toInt().coerceIn(0, 100)
-                                    message.text = "Загрузка потока: \${progress.toInt()}%"
+                                    message.text = "Загрузка потока: ${progress.toInt()}%"
                                 }
                             }
                         }
                         val response = YtDlp.executeDebug(request, log, progressCallback).get()
-                        check(response.isSuccess) { "Не удалось скачать поток $formatId (код \${response.exitCode})" }
+                        check(response.isSuccess) { "Не удалось скачать поток $formatId (код ${response.exitCode})" }
                     }
                     downloadFormat(format.id, videoTemplate)
                     runOnUiThread { message.text = "Видео загружено. Скачиваю звук…" }
@@ -425,10 +425,10 @@ class MainActivity : ComponentActivity() {
                         it.name.startsWith("$prefix.audio.") && it.length() > 0L
                     } ?: error("Загруженный аудиопоток не найден")
                     runOnUiThread { message.text = "Объединяю видео и звук…" }
-                    val command = "-y -i \${quoteFfmpeg(video.absolutePath)} -i \${quoteFfmpeg(audio.absolutePath)} -map 0:v:0 -map 1:a:0 -c copy -movflags +faststart \${quoteFfmpeg(finalFile.absolutePath)}"
+                    val command = "-y -i ${quoteFfmpeg(video.absolutePath)} -i ${quoteFfmpeg(audio.absolutePath)} -map 0:v:0 -map 1:a:0 -c copy -movflags +faststart ${quoteFfmpeg(finalFile.absolutePath)}"
                     val session = FFmpegKit.execute(command)
                     check(ReturnCode.isSuccess(session.returnCode)) {
-                        "Не удалось объединить дорожки: \${session.failStackTrace ?: session.allLogsAsString}"
+                        "Не удалось объединить дорожки: ${session.failStackTrace ?: session.allLogsAsString}"
                     }
                     video.delete()
                     audio.delete()
@@ -442,7 +442,7 @@ class MainActivity : ComponentActivity() {
             } catch (e: Exception) {
                 dialog.dismiss()
                 val reason = generateSequence<Throwable>(e) { it.cause }.take(8)
-                    .joinToString("\n\n") { "\${it.javaClass.simpleName}: \${it.message.orEmpty()}" }
+                    .joinToString("\n\n") { "${it.javaClass.simpleName}: ${it.message.orEmpty()}" }
                 showDownloadError(reason)
             }
         }
