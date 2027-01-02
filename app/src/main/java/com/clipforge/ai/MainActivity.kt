@@ -437,31 +437,67 @@ class MainActivity : ComponentActivity() {
             compareByDescending<YoutubeAudio> { it.language.equals("ru", true) }
                 .thenByDescending { it.bitrate }
         )
-        val selector = RadioGroup(this).apply {
-            orientation = RadioGroup.VERTICAL
+        if (ordered.isEmpty()) {
+            darkDialog().setTitle("Нет аудиодорожек")
+                .setMessage("Для этого видео yt-dlp не нашёл отдельных аудиопотоков.")
+                .setPositiveButton("Понятно", null).show()
+            return
+        }
+
+        var selectedIndex = 0
+        val rows = mutableListOf<TextView>()
+        val list = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(8), dp(16), dp(8))
+        }
+        fun rowBackground(selected: Boolean) = GradientDrawable().apply {
+            setColor(if (selected) Color.rgb(45, 64, 39) else Color.rgb(27, 34, 47))
+            cornerRadius = dp(14).toFloat()
+            setStroke(dp(1), if (selected) accent else Color.rgb(58, 68, 84))
+        }
+        fun refreshSelection() {
+            rows.forEachIndexed { index, row ->
+                val selected = index == selectedIndex
+                row.background = rowBackground(selected)
+                row.setTextColor(if (selected) accent else white)
+                row.text = (if (selected) "✓  " else "") + row.tag.toString()
+            }
         }
         ordered.forEachIndexed { index, audio ->
             val mb = if (audio.sizeBytes > 0) " • ${if (audio.sizeEstimated) "≈" else ""}${String.format(java.util.Locale.US, "%.0f", audio.sizeBytes / 1024.0 / 1024.0)} МБ" else ""
             val rate = if (audio.bitrate > 0) " • ${audio.bitrate.toInt()} кбит/с" else ""
             val note = audio.note.takeIf { it.isNotBlank() && !it.equals(audio.language, true) }?.let { " • $it" } ?: ""
-            selector.addView(RadioButton(this).apply {
-                id = View.generateViewId()
-                text = "${languageName(audio.language)}$note • ${audio.ext.uppercase()}$rate$mb"
+            val title = "${languageName(audio.language)}$note\n${audio.ext.uppercase()}$rate$mb"
+            val row = TextView(this).apply {
+                tag = title
+                text = title
                 textSize = 14f
-                setTextColor(white)
-                setPadding(dp(8), dp(10), dp(8), dp(10))
-                if (index == 0) isChecked = true
+                gravity = Gravity.CENTER_VERTICAL
+                minHeight = dp(64)
+                setPadding(dp(16), dp(12), dp(16), dp(12))
+                background = rowBackground(index == 0)
+                isClickable = true
+                isFocusable = true
+                setOnClickListener {
+                    selectedIndex = index
+                    refreshSelection()
+                }
+            }
+            rows.add(row)
+            list.addView(row, LinearLayout.LayoutParams(-1, -2).apply {
+                bottomMargin = dp(8)
             })
         }
-        val scroll = ScrollView(this).apply { addView(selector); isFillViewport = true }
+        refreshSelection()
+        val scroll = ScrollView(this).apply {
+            addView(list)
+            isFillViewport = true
+        }
         darkDialog().setTitle("Выбор аудиодорожки")
-            .setMessage("Выбери язык озвучки. Русская дорожка будет первой, если она есть.")
+            .setMessage("Нажми на нужный язык — выбранная строка подсветится.")
             .setView(scroll)
             .setPositiveButton("Скачать видео") { _, _ ->
-                val checked = selector.findViewById<RadioButton>(selector.checkedRadioButtonId)
-                val index = if (checked == null) 0 else selector.indexOfChild(checked)
-                startYoutubeQualityDownload(url, format, ordered[index.coerceIn(0, ordered.lastIndex)])
+                startYoutubeQualityDownload(url, format, ordered[selectedIndex])
             }
             .setNegativeButton("Отмена", null).show()
     }
