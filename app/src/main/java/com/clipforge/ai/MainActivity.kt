@@ -272,6 +272,7 @@ class MainActivity : ComponentActivity() {
         val fps: Double,
         val bitrate: Double,
         val sizeBytes: Long,
+        val sizeEstimated: Boolean,
         val hasAudio: Boolean,
         val audioFormatId: String
     )
@@ -311,7 +312,8 @@ class MainActivity : ComponentActivity() {
                             ext = item.optString("ext", "video"),
                             fps = item.optDouble("fps", 0.0),
                             bitrate = item.optDouble("tbr", 0.0),
-                            sizeBytes = item.optLong("filesize", item.optLong("filesize_approx", 0L)),
+                            sizeBytes = item.optLong("estimated_size_bytes", item.optLong("filesize", item.optLong("filesize_approx", 0L))),
+                            sizeEstimated = item.optBoolean("size_estimated", false),
                             hasAudio = item.optBoolean("has_audio", false),
                             audioFormatId = item.optString("audio_format_id", "")
                         )
@@ -335,8 +337,9 @@ class MainActivity : ComponentActivity() {
                     val fps = if (format.fps > 0) " • ${format.fps.toInt()} FPS" else ""
                     val size = if (format.sizeBytes > 0L) {
                         val mb = format.sizeBytes / 1024.0 / 1024.0
-                        " • ~${String.format(java.util.Locale.US, "%.0f", mb)} МБ"
-                    } else ""
+                        val marker = if (format.sizeEstimated) "≈" else ""
+                        " • $marker${String.format(java.util.Locale.US, "%.0f", mb)} МБ"
+                    } else " • размер неизвестен"
                     val audio = if (format.hasAudio) " • со звуком" else " • звук отдельно"
                     "${resolution} • ${format.ext.uppercase()}$fps$size$audio"
                 }
@@ -434,9 +437,13 @@ class MainActivity : ComponentActivity() {
                     audio.delete()
                     finalFile
                 }
+                val publicUri = withContext(Dispatchers.IO) {
+                    PublicMediaExporter(this@MainActivity).publishVideo(downloaded).also { downloaded.delete() }
+                }
                 dialog.dismiss()
+                Toast.makeText(this@MainActivity, "Сохранено: Movies/ClipForge", Toast.LENGTH_LONG).show()
                 val editor = android.content.Intent(this@MainActivity, EditorActivity::class.java).apply {
-                    putExtra(EditorActivity.EXTRA_VIDEO_URI, Uri.fromFile(downloaded).toString())
+                    putExtra(EditorActivity.EXTRA_VIDEO_URI, publicUri.toString())
                 }
                 startActivity(editor)
             } catch (e: Exception) {
@@ -541,9 +548,13 @@ class MainActivity : ComponentActivity() {
                     ?.filter { it.isFile && it.name.startsWith(outputPrefix) && it.length() > 0L }
                     ?.maxByOrNull { it.lastModified() }
                     ?: error("Файл загрузки не найден")
+                val publicUri = withContext(Dispatchers.IO) {
+                    PublicMediaExporter(this@MainActivity).publishVideo(downloaded).also { downloaded.delete() }
+                }
                 dialog.dismiss()
+                Toast.makeText(this@MainActivity, "Сохранено: Movies/ClipForge", Toast.LENGTH_LONG).show()
                 val editor = android.content.Intent(this@MainActivity, EditorActivity::class.java).apply {
-                    putExtra(EditorActivity.EXTRA_VIDEO_URI, Uri.fromFile(downloaded).toString())
+                    putExtra(EditorActivity.EXTRA_VIDEO_URI, publicUri.toString())
                 }
                 startActivity(editor)
             } catch (e: Exception) {
@@ -649,22 +660,35 @@ class MainActivity : ComponentActivity() {
                 with yt_dlp.YoutubeDL(opts) as ydl:
                     info = ydl.extract_info(url, download=False)
                 all_formats = (info or {}).get("formats", [])
+                duration = float((info or {}).get("duration") or 0)
                 audio_formats = [item for item in all_formats if item.get("vcodec") == "none" and item.get("acodec") != "none"]
                 best_audio = max(audio_formats, key=lambda item: float(item.get("abr") or item.get("tbr") or 0), default={})
+                audio_tbr = float(best_audio.get("abr") or best_audio.get("tbr") or 0)
                 result = []
                 for item in all_formats:
                     if item.get("vcodec") == "none" or not item.get("height"):
                         continue
                     has_audio = item.get("acodec") != "none"
+                    exact_size = int(item.get("filesize") or 0)
+                    approx_size = int(item.get("filesize_approx") or 0)
+                    size = exact_size or approx_size
+                    estimated = bool(not exact_size and approx_size)
+                    video_tbr = float(item.get("tbr") or 0)
+                    if size <= 0 and duration > 0 and video_tbr > 0:
+                        combined_tbr = video_tbr if has_audio else video_tbr + audio_tbr
+                        size = int(combined_tbr * 1000 / 8 * duration)
+                        estimated = size > 0
                     result.append({
                         "format_id": str(item.get("format_id", "")),
                         "height": int(item.get("height") or 0),
                         "width": int(item.get("width") or 0),
                         "ext": str(item.get("ext") or ""),
                         "fps": float(item.get("fps") or 0),
-                        "tbr": float(item.get("tbr") or 0),
-                        "filesize": int(item.get("filesize") or 0),
-                        "filesize_approx": int(item.get("filesize_approx") or 0),
+                        "tbr": video_tbr,
+                        "filesize": exact_size,
+                        "filesize_approx": approx_size,
+                        "estimated_size_bytes": size,
+                        "size_estimated": estimated,
                         "has_audio": has_audio,
                         "audio_format_id": "" if has_audio else str(best_audio.get("format_id", ""))
                     })
