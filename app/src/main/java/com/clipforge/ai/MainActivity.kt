@@ -355,6 +355,101 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun startYoutubeQualityDownload(url: String, format: YoutubeFormat) {
+        if (format.hasAudio) {
+            startLinkDownload(url, 0, format.id)
+            return
+        }
+        if (format.audioFormatId.isBlank()) {
+            showDownloadError("Для выбранного качества не найден аудиопоток.")
+            return
+        }
+        val outputDir = File(getExternalFilesDir("Movies") ?: filesDir, "ClipForgeDownloads")
+        if (!outputDir.exists() && !outputDir.mkdirs()) {
+            Toast.makeText(this, "Не удалось создать папку загрузок", Toast.LENGTH_LONG).show()
+            return
+        }
+        val prefix = "clipforge_\${System.currentTimeMillis()}"
+        val videoTemplate = File(outputDir, "$prefix.video.%(ext)s").absolutePath
+        val audioTemplate = File(outputDir, "$prefix.audio.%(ext)s").absolutePath
+        val finalFile = File(outputDir, "$prefix.mp4")
+        val bar = ProgressBar(this).apply { isIndeterminate = true }
+        val message = label("Подготовка загрузки…")
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(8))
+            addView(message); addView(bar)
+        }
+        val dialog = darkDialog().setTitle("Загрузка выбранного качества").setView(panel)
+            .setNegativeButton("Скрыть", null).create()
+        dialog.show()
+        lifecycleScope.launch {
+            try {
+                val downloaded = withContext(Dispatchers.IO) {
+                    YtDlp.init(this@MainActivity)
+                    installYoutubeClientFallback()
+                    val runtime = installYoutubeJsRuntime()
+                    fun downloadFormat(formatId: String, template: String) {
+                        val request = YtDlpRequest(url).setOutputTemplate(template)
+                            .addOption("-f", formatId)
+                            .addOption("--no-playlist")
+                            .addOption("--no-part")
+                            .addOption("--no-js-runtimes")
+                            .addOption("--js-runtimes", "quickjs:\${runtime.absolutePath}")
+                            .addOption("--remote-components", "ejs:github")
+                        cookiesFile?.takeIf { it.isFile && it.length() > 0L }?.let {
+                            request.addOption("--cookies", it.absolutePath)
+                        }
+                        val log = object : LogCallback {
+                            override fun onLog(level: String, message: String) {}
+                        }
+                        val progressCallback = object : DownloadProgressCallback {
+                            override fun onProgressUpdate(progress: Float, etaInSeconds: Long, line: String) {
+                                runOnUiThread {
+                                    bar.isIndeterminate = false
+                                    bar.progress = progress.toInt().coerceIn(0, 100)
+                                    message.text = "Загрузка потока: \${progress.toInt()}%"
+                                }
+                            }
+                        }
+                        val response = YtDlp.executeDebug(request, log, progressCallback).get()
+                        check(response.isSuccess) { "Не удалось скачать поток $formatId (код \${response.exitCode})" }
+                    }
+                    downloadFormat(format.id, videoTemplate)
+                    runOnUiThread { message.text = "Видео загружено. Скачиваю звук…" }
+                    downloadFormat(format.audioFormatId, audioTemplate)
+                    val video = outputDir.listFiles()?.firstOrNull {
+                        it.name.startsWith("$prefix.video.") && it.length() > 0L
+                    } ?: error("Загруженный видеопоток не найден")
+                    val audio = outputDir.listFiles()?.firstOrNull {
+                        it.name.startsWith("$prefix.audio.") && it.length() > 0L
+                    } ?: error("Загруженный аудиопоток не найден")
+                    runOnUiThread { message.text = "Объединяю видео и звук…" }
+                    val command = "-y -i \${quoteFfmpeg(video.absolutePath)} -i \${quoteFfmpeg(audio.absolutePath)} -map 0:v:0 -map 1:a:0 -c copy -movflags +faststart \${quoteFfmpeg(finalFile.absolutePath)}"
+                    val session = FFmpegKit.execute(command)
+                    check(ReturnCode.isSuccess(session.returnCode)) {
+                        "Не удалось объединить дорожки: \${session.failStackTrace ?: session.allLogsAsString}"
+                    }
+                    video.delete()
+                    audio.delete()
+                    finalFile
+                }
+                dialog.dismiss()
+                val editor = android.content.Intent(this@MainActivity, EditorActivity::class.java).apply {
+                    putExtra(EditorActivity.EXTRA_VIDEO_URI, Uri.fromFile(downloaded).toString())
+                }
+                startActivity(editor)
+            } catch (e: Exception) {
+                dialog.dismiss()
+                val reason = generateSequence<Throwable>(e) { it.cause }.take(8)
+                    .joinToString("\n\n") { "\${it.javaClass.simpleName}: \${it.message.orEmpty()}" }
+                showDownloadError(reason)
+            }
+        }
+    }
+
+    private fun quoteFfmpeg(value: String): String = "'" + value.replace("'", "'\\''") + "'"
+
     private fun startLinkDownload(url: String, languageIndex: Int, formatSelector: String = "best") {
         val outputDir = File(getExternalFilesDir("Movies") ?: filesDir, "ClipForgeDownloads")
         if (!outputDir.exists() && !outputDir.mkdirs()) {
