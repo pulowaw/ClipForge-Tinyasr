@@ -522,7 +522,7 @@ class MainActivity : ComponentActivity() {
                     YtDlp.init(this@MainActivity)
                     installYoutubeClientFallback()
                     val runtime = installYoutubeJsRuntime()
-                    fun downloadFormat(formatId: String, template: String) {
+                    fun downloadFormat(formatId: String, template: String, streamLabel: String) {
                         val request = YtDlpRequest(url).setOutputTemplate(template)
                             .addOption("-f", formatId)
                             .addOption("--no-playlist")
@@ -548,20 +548,20 @@ class MainActivity : ComponentActivity() {
                                 runOnUiThread {
                                     bar.isIndeterminate = false
                                     bar.progress = progress.toInt().coerceIn(0, 100)
-                                    message.text = "Загрузка потока: ${progress.toInt()}%"
-                                updateDownloadNotification(progress.toInt(), "Загружаю видеопоток", true)
+                                    message.text = "$streamLabel: ${progress.toInt()}%"
+                                    updateDownloadNotification(progress.toInt(), "$streamLabel • ${progress.toInt()}%", true)
                                 }
                             }
                         }
                         val response = YtDlp.executeDebug(request, log, progressCallback).get()
                         check(response.isSuccess) { "Не удалось скачать поток $formatId (код ${response.exitCode})" }
                     }
-                    downloadFormat(format.id, videoTemplate)
+                    downloadFormat(format.id, videoTemplate, "Скачиваю видеопоток")
                     runOnUiThread {
                         message.text = "Видео загружено. Скачиваю звук…"
                         updateDownloadNotification(0, "Скачиваю звуковую дорожку", true)
                     }
-                    downloadFormat(audio.id, audioTemplate)
+                    downloadFormat(audio.id, audioTemplate, "Скачиваю аудиопоток (${audio.language})")
                     val video = outputDir.listFiles()?.firstOrNull {
                         it.name.startsWith("$prefix.video.") && it.length() > 0L
                     } ?: error("Загруженный видеопоток не найден")
