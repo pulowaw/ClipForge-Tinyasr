@@ -2,6 +2,10 @@ package com.clipforge.ai
 
 import android.content.Context
 import android.media.MediaMetadataRetriever
+import com.arthenica.ffmpegkit.FFmpegKit
+import com.arthenica.ffmpegkit.ReturnCode
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import android.net.Uri
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
@@ -31,7 +35,7 @@ class VideoSplitter(private val context: Context) {
         subtitleStyle: SubtitleStyle = SubtitleStyle(),
         partsCount: Int? = null,
         aspectRatio: Float? = null,
-        fillCanvas: Boolean = false,
+        blurBackground: Boolean = false,
         onProgress: (Int, Int) -> Unit = { _, _ -> }
     ): List<File> = withContext(Dispatchers.IO) {
 
@@ -91,7 +95,7 @@ class VideoSplitter(private val context: Context) {
                 subtitlesJson,
                 subtitleStyle,
                 aspectRatio,
-                fillCanvas
+                blurBackground
             )
             check(output.isFile && output.length() > 0L) {
                 "Экспорт фрагмента ${index + 1} завершился без корректного файла"
@@ -111,7 +115,7 @@ class VideoSplitter(private val context: Context) {
         subtitlesJson: String? = null,
         subtitleStyle: SubtitleStyle = SubtitleStyle(),
         aspectRatio: Float? = null,
-        fillCanvas: Boolean = false,
+        blurBackground: Boolean = false,
         onProgress: (Int, Int) -> Unit = { _, _ -> }
     ): List<File> = withContext(Dispatchers.IO) {
         val retriever = MediaMetadataRetriever()
@@ -134,7 +138,7 @@ class VideoSplitter(private val context: Context) {
             val startMs = boundaries[index]
             val endMs = boundaries[index + 1]
             val output = File(outputDir, "clip_${batch}_${(index + 1).toString().padStart(3, '0')}.mp4")
-            exportSegment(uri, startMs, endMs, output, subtitlesJson, subtitleStyle, aspectRatio, fillCanvas)
+            exportSegment(uri, startMs, endMs, output, subtitlesJson, subtitleStyle, aspectRatio, blurBackground)
             check(output.isFile && output.length() > 0L) {
                 "Экспорт фрагмента ${index + 1} завершился без корректного файла"
             }
@@ -142,6 +146,52 @@ class VideoSplitter(private val context: Context) {
             onProgress(index + 1, total)
         }
         files
+    }
+
+
+    private fun applyBlurBackground(video: File, targetRatio: Float) {
+        val retriever = MediaMetadataRetriever()
+        val (sourceWidth, sourceHeight) = try {
+            retriever.setDataSource(video.absolutePath)
+            val width = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull()
+                ?: error("Не удалось определить ширину видео")
+            val height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull()
+                ?: error("Не удалось определить высоту видео")
+            width to height
+        } finally { retriever.release() }
+        val sourceRatio = sourceWidth.toFloat() / sourceHeight
+        val canvasWidth: Int
+        val canvasHeight: Int
+        if (sourceRatio > targetRatio) {
+            canvasWidth = ((sourceHeight * targetRatio).toInt().coerceAtLeast(2) / 2) * 2
+            canvasHeight = (sourceHeight / 2) * 2
+        } else {
+            canvasWidth = (sourceWidth / 2) * 2
+            canvasHeight = ((sourceWidth / targetRatio).toInt().coerceAtLeast(2) / 2) * 2
+        }
+        val temp = File(video.parentFile, video.nameWithoutExtension + "_blur.mp4")
+        val filter = "[0:v]split=2[bg0][fg0];" +
+            "[bg0]scale=${canvasWidth}:${canvasHeight}:force_original_aspect_ratio=increase," +
+            "crop=${canvasWidth}:${canvasHeight},boxblur=28:12[bg];" +
+            "[fg0]scale=${canvasWidth}:${canvasHeight}:force_original_aspect_ratio=decrease[fg];" +
+            "[bg][fg]overlay=(W-w)/2:(H-h)/2,format=yuv420p[v]"
+        fun quote(path: String) = "'" + path.replace("'", "'\\''") + "'"
+        val command = "-y -i ${quote(video.absolutePath)} -filter_complex \"$filter\" " +
+            "-map \"[v]\" -map '0:a?' -c:v libx264 -preset ultrafast -crf 20 " +
+            "-c:a copy -movflags +faststart ${quote(temp.absolutePath)}"
+        val session = FFmpegKit.execute(command)
+        if (!ReturnCode.isSuccess(session.returnCode) || !temp.isFile || temp.length() == 0L) {
+            temp.delete()
+            error("Не удалось создать размытый фон: ${session.failStackTrace ?: session.allLogsAsString.takeLast(1200)}")
+        }
+        if (video.exists() && !video.delete()) {
+            temp.delete()
+            error("Не удалось заменить видео после обработки фона")
+        }
+        if (!temp.renameTo(video)) {
+            temp.copyTo(video, overwrite = true)
+            temp.delete()
+        }
     }
 
     private suspend fun exportSegment(
@@ -152,7 +202,7 @@ class VideoSplitter(private val context: Context) {
         subtitlesJson: String?,
         subtitleStyle: SubtitleStyle,
         aspectRatio: Float?,
-        fillCanvas: Boolean
+        blurBackground: Boolean
     ) = withContext(Dispatchers.Main) {
 
         suspendCancellableCoroutine<Unit> { continuation ->
@@ -173,7 +223,7 @@ class VideoSplitter(private val context: Context) {
                 effects.add(
                     Presentation.createForAspectRatio(
                         aspectRatio,
-                        if (fillCanvas) Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP
+                        if (blurBackground) Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP
                         else Presentation.LAYOUT_SCALE_TO_FIT
                     )
                 )
@@ -204,8 +254,20 @@ class VideoSplitter(private val context: Context) {
                     composition: Composition,
                     exportResult: ExportResult
                 ) {
-                    if (continuation.isActive) {
-                        continuation.resume(Unit)
+                    CoroutineScope(Dispatchers.IO).launch {
+                        try {
+                            if (blurBackground && aspectRatio != null && aspectRatio > 0f) {
+                                applyBlurBackground(output, aspectRatio)
+                            }
+                            withContext(Dispatchers.Main) {
+                                if (continuation.isActive) continuation.resume(Unit)
+                            }
+                        } catch (e: Exception) {
+                            output.delete()
+                            withContext(Dispatchers.Main) {
+                                if (continuation.isActive) continuation.resumeWithException(e)
+                            }
+                        }
                     }
                 }
 
