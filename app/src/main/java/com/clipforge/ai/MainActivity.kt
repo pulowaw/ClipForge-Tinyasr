@@ -409,7 +409,7 @@ class MainActivity : ComponentActivity() {
                 darkDialog().setTitle("Качество видео")
                     .setMessage("Выбери разрешение. Размер может быть приблизительным.")
                     .setView(qualityScroll)
-                    .setPositiveButton("Скачать") { _, _ ->
+                    .setPositiveButton("Выбрать аудиодорожку") { _, _ ->
                         val checked = selector.findViewById<RadioButton>(selector.checkedRadioButtonId)
                         val chosen = if (checked == null) 0 else selector.indexOfChild(checked)
                         showYoutubeAudioPicker(url, if (chosen <= 0) videoFormats.first() else videoFormats[chosen - 1], audioFormats)
@@ -458,7 +458,7 @@ class MainActivity : ComponentActivity() {
         darkDialog().setTitle("Выбор аудиодорожки")
             .setMessage("Выбери язык озвучки. Русская дорожка будет первой, если она есть.")
             .setView(scroll)
-            .setPositiveButton("Скачать") { _, _ ->
+            .setPositiveButton("Скачать видео") { _, _ ->
                 val checked = selector.findViewById<RadioButton>(selector.checkedRadioButtonId)
                 val index = if (checked == null) 0 else selector.indexOfChild(checked)
                 startYoutubeQualityDownload(url, format, ordered[index.coerceIn(0, ordered.lastIndex)])
@@ -1141,9 +1141,26 @@ class MainActivity : ComponentActivity() {
     }.also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
 
     private fun actionButton(text: String, action: () -> Unit) = TextView(this).apply {
-        this.text = text; gravity = Gravity.CENTER; textSize = 16f
-        typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.WHITE)
-        background = rounded(accent, 14); setPadding(dp(14), dp(15), dp(14), dp(15))
+        this.text = text
+        gravity = Gravity.CENTER
+        textSize = 15f
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        setTextColor(accent)
+        minHeight = dp(52)
+        setPadding(dp(18), dp(13), dp(18), dp(13))
+        val normal = GradientDrawable().apply {
+            setColor(Color.rgb(27, 34, 47))
+            cornerRadius = dp(16).toFloat()
+            setStroke(dp(1), Color.rgb(70, 88, 59))
+        }
+        val ripple = android.graphics.drawable.RippleDrawable(
+            android.content.res.ColorStateList.valueOf(Color.argb(45, 184, 255, 46)),
+            normal,
+            null
+        )
+        background = ripple
+        isClickable = true
+        isFocusable = true
         setOnClickListener { action() }
     }
     private fun label(value: String) = TextView(this).apply { text = value; textSize = 14f; setTextColor(muted) }
