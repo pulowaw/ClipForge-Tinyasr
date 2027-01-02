@@ -342,7 +342,7 @@ class MainActivity : ComponentActivity() {
                 }
                 darkDialog().setTitle("Выбери качество")
                     .setItems(options.toTypedArray()) { _, which ->
-                        if (which == 0) startLinkDownload(url, 0, "bestvideo+bestaudio/best")
+                        if (which == 0) startYoutubeQualityDownload(url, formats.first())
                         else startYoutubeQualityDownload(url, formats[which - 1])
                     }
                     .setNegativeButton("Отмена", null).show()
